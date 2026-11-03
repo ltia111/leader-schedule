@@ -67,6 +67,25 @@ def load_cfg() -> dict:
     return cfg
 
 
+def resolve_out_dir(cfg: dict, explicit: str | None = None) -> Path:
+    """成品放哪个目录。
+
+    paths.output_daily 打开时，会在 output_dir 下按当天日期再建一层，
+    变成 .../行领导工作日程表/20261103/，一天一包，互不覆盖。
+    """
+    if explicit:
+        p = Path(explicit)
+        return p if p.is_absolute() else ROOT / p
+    pc = cfg.get("paths") or {}
+    base = pc.get("output_dir") or "output"
+    p = Path(base)
+    if not p.is_absolute():
+        p = ROOT / p
+    if pc.get("output_daily"):
+        p = p / datetime.now().strftime(pc.get("output_date_fmt") or "%Y%m%d")
+    return p
+
+
 def parse_monday(text: str) -> date | None:
     """把 2026-11-09 / 20261109 之类解析成那周的周一。"""
     s = (text or "").strip().replace("/", "-").replace(".", "-")
@@ -357,7 +376,7 @@ def main() -> int:
     if args.check:
         return 0 if not problems else 1
 
-    out_dir = Path(args.out) if args.out else ROOT / cfg["paths"]["output_dir"]
+    out_dir = resolve_out_dir(cfg, args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # 只有用本地源文件时才备份；云文档模式下 src 为 None，源数据在线上

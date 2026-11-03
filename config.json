@@ -6,6 +6,8 @@
     "source_dir": "",
     "source_pattern": "*登记表.xlsx",
     "output_dir": "output",
+    "output_daily": false,
+    "output_date_fmt": "%Y%m%d",
     "backup_dir": "backups"
   },
   "colors": {
