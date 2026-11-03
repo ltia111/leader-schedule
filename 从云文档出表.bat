@@ -9,12 +9,11 @@ echo ============================================================
 echo.
 
 rem ---- 要读哪份文档 ----
-set DOC_ID=WbHATqzeoGWi
+set DOC_ID=WDgpZLEjRwaG
 if not "%~1"=="" set DOC_ID=%~1
 
-rem ---- 测试阶段不写快照，避免污染正式基线 ----
-rem 正式使用时，把下面这行改成 set SNAP=
-set SNAP=--no-snapshot
+rem ---- 快照开关：留空=读写快照（当日变动会标蓝）；填 --no-snapshot 则不标 ----
+set SNAP=
 
 echo 文档：%DOC_ID%
 echo.

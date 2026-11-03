@@ -263,8 +263,14 @@ def read_doc(file_id: str, year: int, sum_name: str = "汇总",
 _SORT_CFG = {"allday": 0, "morning": 540, "afternoon": 840, "evening": 1140, "no_date": 9999}
 
 # 填报里出现"时间待定"却填了具体时刻的，算矛盾
-def audit(items: list[Item], people: list[str]) -> list[str]:
+def audit(items: list[Item], people: list[str],
+          optional: tuple | list = ()) -> list[str]:
+    """填报体检。
+
+    optional：选填人员（如机动记录下周行程的联络人），没填不告警。
+    """
     out: list[str] = []
+    opt = set(optional or ())
     per: dict[str, int] = {p: 0 for p in people}
     for it in items:
         per[getattr(it, "filler", "")] = per.get(getattr(it, "filler", ""), 0) + 1
@@ -273,23 +279,49 @@ def audit(items: list[Item], people: list[str]) -> list[str]:
         if not it.place:
             out.append(f"「{it.text}」没填地点（填报人：{getattr(it, 'filler', '?')}）")
     for p in people:
+        if p in opt:
+            continue
         if per.get(p, 0) == 0:
             out.append(f"「{p}」还没填任何事项")
     return out
 
 
-def write_sum(file_id: str, sum_id: str, items: list[Item]) -> None:
-    """把合并后的事项写回汇总 Sheet（保留表头，清掉旧内容）。"""
+def write_sum(file_id: str, sum_id: str, items: list[Item],
+              next_items: list[Item] | None = None,
+              next_label: str = "") -> None:
+    """把合并后的事项写回汇总 Sheet（保留表头，清掉旧内容）。
+
+    本周写在前，下周（预告）用一行标签隔开写在后，网页上一眼分得清。
+    """
     tc.clear_cells(file_id, sum_id, r1=1, rows=300, cols=len(SUM_HEAD))
     tc.write_csv(file_id, sum_id, 0, 0, [SUM_HEAD])
-    if not items:
+    if not items and not next_items:
         return
-    # 序号/●/事项/地点/材料/备注/填报人 可用 CSV；时间列含换行，单独写
-    rows = []
-    for i, it in enumerate(items, 1):
-        rows.append([str(i), "●" if it.li else "", it.text, "",
-                     it.place, it.people, it.material, it.remark,
-                     getattr(it, "filler", "")])
-    tc.write_csv(file_id, sum_id, 1, 0, rows)
-    for i, it in enumerate(items, 1):
-        tc.write_cell(file_id, sum_id, i, 3, it.time_raw)
+
+    def rows_of(group: list[Item], start: int) -> list[list[str]]:
+        out = []
+        for i, it in enumerate(group, start):
+            out.append([str(i), "●" if it.li else "", it.text, "",
+                        it.place, it.people, it.material, it.remark,
+                        getattr(it, "filler", "")])
+        return out
+
+    # 序号跨本周和下周连续编，跟 Excel 里的一致
+    if items:
+        tc.write_csv(file_id, sum_id, 1, 0, rows_of(items, 1))
+        for i, it in enumerate(items, 1):
+            tc.write_cell(file_id, sum_id, i, 3, it.time_raw)
+
+    if next_items:
+        sep = 1 + len(items)
+        label = next_label or "【下周预告】"
+        tc.write_cell(file_id, sum_id, sep, 0, label)
+        tc.call("sheet-mcp", "set_cell_style", {
+            "file_id": file_id, "sheet_id": sum_id,
+            "start_row": sep, "end_row": sep, "start_col": 0, "end_col": len(SUM_HEAD) - 1,
+            "bold": True, "font_size": 10, "font_color": "FF294A93",
+        })
+        base = sep + 1
+        tc.write_csv(file_id, sum_id, base, 0, rows_of(next_items, len(items) + 1))
+        for k, it in enumerate(next_items):
+            tc.write_cell(file_id, sum_id, base + k, 3, it.time_raw)

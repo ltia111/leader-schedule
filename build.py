@@ -4,9 +4,11 @@
 用法：
     python build.py                    # 自动找最新的登记表，对比昨天，出三份表
     python build.py --source xxx.xlsx  # 指定源文件
+    python build.py --doc <file_id>    # 从腾讯文档在线填报表格读取
+    python build.py --week 2026-11-09  # 指定本周（默认取事项最早的周）
     python build.py --check            # 只体检，不出表
-    python build.py --baseline 2026-11-01   # 指定对比基线（默认取同周最近一份快照）
     python build.py --no-snapshot      # 不读也不写快照（纯排版，不标新增）
+    python build.py --no-next          # 不生成「下周预告」工作表
 """
 from __future__ import annotations
 
@@ -14,14 +16,15 @@ import argparse
 import json
 import shutil
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import openpyxl
 
 from sched import protect
-from sched.core import (check_li, format_people, read_items, sort_items,
-                        validate, week_dates, week_label, week_span)
+from sched.core import (check_li, format_people, item_date, monday_of,
+                        read_items, sort_items, split_by_week, tag_of_week,
+                        validate, week_dates, week_range_label)
 from sched.render import build
 from sched.snapshot import (apply_diff, compare, latest_baseline, save_snapshot,
                             snapshot_dir)
@@ -40,14 +43,54 @@ def load_cfg() -> dict:
         return json.load(f)
 
 
-def week_tag(items, year: int | None = None) -> str:
-    """文件名用的周区间，固定周一至周日，一周内不随事项增减而变。"""
-    span = week_span(items, year)
-    if not span:
-        return "未识别日期"
-    a, b = span
-    y = year or date.today().year
-    return f"{y}{a[0]:02d}{a[1]:02d}-{y}{b[0]:02d}{b[1]:02d}"
+def parse_monday(text: str) -> date | None:
+    """把 2026-11-09 / 20261109 之类解析成那周的周一。"""
+    s = (text or "").strip().replace("/", "-").replace(".", "-")
+    for fmt in ("%Y-%m-%d", "%Y%m%d"):
+        try:
+            return monday_of(datetime.strptime(s, fmt).date())
+        except ValueError:
+            continue
+    return None
+
+
+def doc_week_hint(doc_id: str) -> date | None:
+    """读 data/current_doc.json 里记的周区间（同一份文档才认）。"""
+    p = ROOT / "data" / "current_doc.json"
+    if not doc_id or not p.exists():
+        return None
+    try:
+        info = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    if info.get("file_id") != doc_id:
+        return None
+    head = str(info.get("week") or "").split("~")[0].strip()
+    return parse_monday(head) if head else None
+
+
+def resolve_main_week(items: list, year: int, forced: str | None,
+                      doc_id: str = "", allow_hint: bool = True) -> tuple:
+    """确定「本周」是哪一周，返回 (周一日期, 依据说明)。
+
+    优先级：命令行 --week > data/current_doc.json > 最早事项所在周 > 今天所在周。
+    必须只认一个周，否则表里混了下周预告时，区间会被算成横跨两周。
+
+    allow_hint=False 用于「本地本周 + 云文档下周」的双源模式：
+    这时 current_doc.json 记的是云文档那一周，拿来当主周会把本周顶掉。
+    """
+    if forced:
+        mon = parse_monday(forced)
+        if mon:
+            return mon, "命令行 --week"
+    if allow_hint:
+        hint = doc_week_hint(doc_id)
+        if hint:
+            return hint, "data/current_doc.json"
+    dates = [d for d in (item_date(it, year) for it in items) if d]
+    if dates:
+        return monday_of(min(dates)), "最早事项所在周"
+    return monday_of(date.today()), "今天所在周"
 
 
 def resolve_source(cfg: dict, explicit: str | None) -> Path:
@@ -65,19 +108,16 @@ def resolve_source(cfg: dict, explicit: str | None) -> Path:
     return Path(p["source"])
 
 
-def subtitle_of(items, year: int | None = None) -> str:
-    """按整周生成副标题，如（11.2-11.8）。"""
-    return week_label(items, year)
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="生成班子成员日程表三份版本")
     ap.add_argument("--source", help="登记表路径")
     ap.add_argument("--doc", help="腾讯文档 file_id，从在线填报表格读取（代替 --source）")
+    ap.add_argument("--week", help="指定本周周一，如 2026-11-09（默认取事项最早的周）")
     ap.add_argument("--check", action="store_true", help="只体检不生成")
     ap.add_argument("--no-backup", action="store_true", help="不备份源文件")
     ap.add_argument("--baseline", help="指定对比基线日期，如 2026-11-01")
     ap.add_argument("--no-snapshot", action="store_true", help="不读写快照，不标新增")
+    ap.add_argument("--no-next", action="store_true", help="不生成「下周预告」工作表")
     ap.add_argument("--out", help="输出目录（默认用配置里的 output）")
     args = ap.parse_args()
 
@@ -87,20 +127,44 @@ def main() -> int:
     leader_label = cfg.get("outputs", {}).get("leader_label", "领导版")
     leader_col = ppl_cfg.get("leader_column") or "李行长参加"
     li_keys = ppl_cfg.get("leader_keys") or None
+    optional_people = tuple(ppl_cfg.get("optional", []) or [])
     default_title = cfg.get("doc", {}).get("title") or "班子成员日程表"
+    sum_name = cfg.get("doc", {}).get("sum_sheet", "汇总")
 
     doc_id = args.doc or cfg.get("doc", {}).get("file_id") or ""
+    stats: list = []
 
-    if doc_id and not args.source:
-        from sched import merge
-        print(f"读取在线填报表格：{doc_id}")
-        ok, msg = merge.tc.ready()
-        if not ok:
-            print(f"[错误] 腾讯文档连接器不可用：{msg}")
+    # ---------- 取数：本地源与云文档可以同时给 ----------
+    # 只给 --source      -> 全部按本地产出（原有用法）
+    # 只给 --doc         -> 全部按云文档产出（原有用法）
+    # 两个都给           -> 本地是本周定稿，云文档补下周预告（新）
+    from sched import merge
+    local_items: list = []
+    doc_items: list = []
+    note = ""
+    src = None
+    use_local = bool(args.source) or not doc_id
+
+    if use_local:
+        src = resolve_source(cfg, args.source)
+        if not src.exists():
+            print(f"[错误] 找不到源文件：{src}")
             return 2
-        items, warns, stats = merge.read_doc(
-            doc_id, year=year,
-            sum_name=cfg.get("doc", {}).get("sum_sheet", "汇总"),
+        wb = openpyxl.load_workbook(src)
+        # 第一张就是本周表（后面的「下周预告」不参与读取）
+        local_items, note, _meta = read_items(wb.worksheets[0], cfg)
+        if not local_items:
+            print(f"[错误] {src.name} 的表体没有事项")
+            return 2
+        print(f"读取本地：{src.name}（{len(local_items)} 条）")
+
+    if doc_id:
+        if not merge.tc.ready()[0]:
+            print(f"[错误] 腾讯文档连接器不可用：{merge.tc.ready()[1]}")
+            return 2
+        print(f"读取在线填报：{doc_id}")
+        doc_items, warns, stats = merge.read_doc(
+            doc_id, year=year, sum_name=sum_name,
             leader_col=leader_col, li_keys=li_keys)
         fills = [s for s in stats if s.get("valid")]
         skips = [s for s in stats if not s.get("valid")]
@@ -111,117 +175,102 @@ def main() -> int:
                   f"{'、'.join(s['sheet'] for s in skips)}）")
         for w in warns:
             print(f"  [提醒] {w}")
-        if not items:
-            if not fills:
-                print("[错误] 文档里没找到任何填报表（表头需含 日期、时间、事项 三列）")
+        if not doc_items:
+            if use_local:
+                print("  （云文档里还没有提前填报，下周工作表会是空的）")
             else:
-                print("[错误] 填报表都是空的，没有可生成的内容")
-            return 2
-        note = cfg.get("doc", {}).get("note", "")
-        meta = {"title": default_title, "subtitle": subtitle_of(items, year)}
-        src = None
-        items = sort_items(items)
-        tag = week_tag(items, year)
-        print(f"\n合计：{len(items)} 条，其中 ● {leader_label}参加 "
-              f"{sum(1 for i in items if i.li)} 条")
-        print(f"日期：{week_dates(items, year)}")
-        # 把 ● 的判定依据列出来，方便一眼核对
-        lis = [it for it in items if it.li]
-        if lis:
-            print("\n● 判定明细（留空按参会人员自动判断）：")
-            for it in lis:
-                why = getattr(it, "li_why", "") or "—"
-                print(f"  · {it.text[:28]:30s} ← {why}")
-        # 汇总 Sheet 同步一份，你在网页上看到的就是最终顺序
-        try:
-            ids = {s["sheet_name"]: s["sheet_id"] for s in merge.tc.sheet_list(doc_id)}
-            sum_name = cfg.get("doc", {}).get("sum_sheet", "汇总")
-            if sum_name in ids:
-                merge.write_sum(doc_id, ids[sum_name], items)
-                print(f"汇总 Sheet 已同步（{len(items)} 行）")
-        except Exception as e:  # noqa: BLE001
-            print(f"  [提醒] 汇总 Sheet 同步失败：{e}")
-
-        # 填报表补表头锁：人员变动后新增的 Sheet 会自动补上，幂等
-        pc = cfg.get("protect", {})
-        if pc.get("enabled", True):
-            try:
-                print("\n保护范围检查：")
-                pst = protect.ensure(
-                    doc_id,
-                    sum_name=pc.get("sum_sheet",
-                                    cfg.get("doc", {}).get("sum_sheet", "汇总")),
-                    rows=pc.get("rows", 1), cols=pc.get("cols", 20))
-                if pst["added"]:
-                    print(f"  → 已给 {pst['added']} 张填报表补上表头锁")
+                if not fills:
+                    print("[错误] 文档里没找到任何填报表（表头需含 日期、时间、事项 三列）")
                 else:
-                    print("  → 填报表都已加锁，无需变动")
-            except Exception as e:  # noqa: BLE001
-                print(f"  [提醒] 保护范围检查失败（不影响出表）：{e}")
-        audit_problems = merge.audit(items, [s["sheet"] for s in stats if s.get("valid")])
-        if audit_problems:
-            print("\n[填报提醒]")
-            for p in audit_problems:
-                print("  -", p)
+                    print("[错误] 填报表都是空的，没有可生成的内容")
+                return 2
+        if not note:
+            note = cfg.get("doc", {}).get("note", "")
+
+    items = sort_items(local_items + doc_items)
+
+    # ---------- 定周 + 切成本周 / 下周 ----------
+    # 双源时不用 current_doc.json 的周，否则本地的本周会被判成"更远的周"
+    main_mon, why = resolve_main_week(items, year, args.week, doc_id,
+                                      allow_hint=not use_local)
+    next_mon = main_mon + timedelta(days=7)
+    tag = tag_of_week(main_mon)
+    next_tag = tag_of_week(next_mon)
+
+    if use_local and doc_id:
+        # 双源：本地出本周，云文档的内容一律当「下周预告」
+        # （云文档里写的日期可能跨到再下一周，那也是预告，不该丢）
+        main_items, local_next, far_items = split_by_week(local_items, main_mon, year)
+        next_items = sort_items(local_next + doc_items)
     else:
-        src = resolve_source(cfg, args.source)
-        if not src.exists():
-            print(f"[错误] 找不到源文件：{src}")
-            return 2
+        main_items, next_items, far_items = split_by_week(items, main_mon, year)
 
-        wb = openpyxl.load_workbook(src)
-        ws = wb["日程表"] if "日程表" in wb.sheetnames else wb.active
-        items, note, meta = read_items(ws, cfg)
-        items = sort_items(items)
-        tag = week_tag(items, year)
-        # 副标题统一按整周，不用原表里可能写错的区间
-        meta["subtitle"] = subtitle_of(items, year)
-        meta["title"] = meta.get("title") or default_title
+    meta = {"title": default_title,
+            "subtitle": week_range_label(main_mon),
+            "tag": tag}
+    if not args.week:
+        print(f"本周：{tag}（按{why}）")
 
-        print(f"读取：{src.name}")
-        print(f"事项：{len(items)} 条，其中 ● {leader_label}参加 "
-              f"{sum(1 for i in items if i.li)} 条")
-        print(f"日期：{week_dates(items, year)}")
+    print(f"\n本周 {tag}：{len(main_items)} 条，其中 ● {leader_label}参加 "
+          f"{sum(1 for i in main_items if i.li)} 条")
+    print(f"日期：{week_dates(main_items, year)}")
+    print(f"下周 {next_tag}：{len(next_items)} 条（预告，来自提前填报）")
+    if far_items:
+        print(f"\n[提醒] 另有 {len(far_items)} 条落在更远的周，未进入任何工作表：")
+        for it in far_items[:6]:
+            d = item_date(it, year)
+            print(f"  · {d}  {it.text[:26]}")
+        print("       如果这些确实是要预告的，请把日期改到下周范围内。")
+
+    if not main_items:
+        print(f"\n[提醒] 本周 {tag} 没有任何事项，主表会是空表。")
+
+    # 把 ● 的判定依据列出来（只有云文档自动判定的才有依据，本地表的 ● 是原表带的）
+    lis = [it for it in main_items if it.li]
+    if doc_id and not use_local and lis:
+        print("\n● 判定明细（留空按参会人员自动判断）：")
+        for it in lis:
+            print(f"  · {it.text[:28]:30s} ← {getattr(it, 'li_why', '') or '—'}")
 
     # ---------- 参会人员排版：行领导独立首行，其余部门逐行 ----------
     if ppl_cfg.get("format", True):
-        extra = tuple(ppl_cfg.get("extra_leaders", []))
+        extra_leaders = tuple(ppl_cfg.get("extra_leaders", []))
         fixed = 0
         for it in items:
-            new = format_people(it.people, extra)
+            new = format_people(it.people, extra_leaders)
             if new != (it.people or ""):
                 it.people = new
                 fixed += 1
         if fixed:
             print(f"参会人员排版：整理 {fixed} 条（领导独立成首行）")
 
-    # ---------- 与基线对比，识别新增 ----------
+    # ---------- 与基线对比，识别新增（只比本周，下周是预告不参与） ----------
     snap_cfg = cfg.get("snapshot", {})
     snap_on = snap_cfg.get("enabled", True) and not args.no_snapshot
     sdir = snapshot_dir(ROOT, snap_cfg.get("dir", "snapshots"))
     today = date.today()
     diff = None
 
-    if snap_on and tag != "未识别日期":
+    if snap_on and main_items:
         base, base_path = latest_baseline(sdir, today, tag, args.baseline)
         if base is None:
             if args.baseline:
                 print(f"\n[对比] 找不到 {args.baseline} 的快照，本次不标新增")
             else:
-                print(f"\n[对比] 本周首次生成（无历史快照），全部作为基线，不标新增")
+                print("\n[对比] 本周首次生成（无历史快照），全部作为基线，不标新增")
             manual = sum(1 for i in items if i.status == "new")
             if manual:
                 print(f"       源表里手工标蓝的 {manual} 条暂按原样保留")
         else:
             mark_mod = snap_cfg.get("mark_modified", True)
-            diff = compare(base["items"], items,
+            diff = compare(base["items"], main_items,
                            threshold=snap_cfg.get("similarity", 0.75),
                            baseline_date=base.get("date", base_path.stem))
-            apply_diff(items, diff, mark_modified=mark_mod)
+            apply_diff(main_items, diff, mark_modified=mark_mod)
             print()
-            print(diff.report(items, mark_modified=mark_mod))
+            print(diff.report(main_items, mark_modified=mark_mod))
 
-    problems = validate(items, note, year)
+    problems = validate(main_items, note, year) if main_items else []
     if problems:
         print("\n[体检未通过]")
         for p in problems:
@@ -231,6 +280,42 @@ def main() -> int:
         print("\n仍生成，但请核对以上问题。")
     else:
         print("\n体检：通过")
+
+    # ---------- 汇总 Sheet 与保护（有云文档就做） ----------
+    if doc_id:
+        try:
+            ids = {s["sheet_name"]: s["sheet_id"] for s in merge.tc.sheet_list(doc_id)}
+            if sum_name in ids:
+                merge.write_sum(doc_id, ids[sum_name], main_items,
+                                next_items=next_items,
+                                next_label=f"【下周预告 {next_tag}】")
+                print(f"汇总 Sheet 已同步（本周 {len(main_items)} 行"
+                      f" + 下周 {len(next_items)} 行）")
+        except Exception as e:  # noqa: BLE001
+            print(f"  [提醒] 汇总 Sheet 同步失败：{e}")
+
+        pc = cfg.get("protect", {})
+        if pc.get("enabled", True):
+            try:
+                print("\n保护范围检查：")
+                pst = protect.ensure(
+                    doc_id, sum_name=pc.get("sum_sheet", sum_name),
+                    rows=pc.get("rows", 1), cols=pc.get("cols", 20))
+                if pst["added"]:
+                    print(f"  → 已给 {pst['added']} 张填报表补上表头锁")
+                else:
+                    print("  → 填报表都已加锁，无需变动")
+            except Exception as e:  # noqa: BLE001
+                print(f"  [提醒] 保护范围检查失败（不影响出表）：{e}")
+
+        # 双源时云文档只承担"下周预告"，不该催本周的填报人
+        audit_problems = [] if use_local else merge.audit(
+            main_items, [s["sheet"] for s in stats if s.get("valid")],
+            optional=optional_people)
+        if audit_problems:
+            print("\n[填报提醒]")
+            for p in audit_problems:
+                print("  -", p)
 
     if args.check:
         return 0 if not problems else 1
@@ -247,10 +332,19 @@ def main() -> int:
         shutil.copy2(src, dst)
         print(f"备份：{dst.name}")
 
+    # ---------- 出表：本周为主表，下周追加一张 ----------
+    next_note = cfg.get("doc", {}).get("note_next") or note
+    extra = []
+    if not args.no_next:
+        extra.append((
+            next_tag, next_items, week_range_label(next_mon), next_note,
+            f"下周（{next_tag}）暂无已知事项，本周五收集后补齐。",
+        ))
+
     produced = []
     locked = []
     for mode, suffix in modes_of(cfg):
-        wb_out = build(items, note, meta, mode, cfg)
+        wb_out = build(main_items, note, meta, mode, cfg, extra=extra)
         name = f"{default_title}（{tag}）{suffix}.xlsx"
         path = out_dir / name
         try:
@@ -270,21 +364,21 @@ def main() -> int:
         if not produced:
             return 3
 
-    li_items = [it for it in items if it.li]
-    li_problems = check_li(items, li_items, leader_label)
+    li_items = [it for it in main_items if it.li]
+    li_problems = check_li(main_items, li_items, leader_label)
     if li_problems:
         print(f"\n[{leader_label}版自检]")
         for p in li_problems:
             print("  -", p)
 
     # ---------- 存快照 + 归档当天最终版 ----------
-    if snap_on and tag != "未识别日期":
-        rep = diff.report(items, mark_modified=snap_cfg.get("mark_modified", True)) if diff else (
+    if snap_on and main_items:
+        rep = diff.report(main_items, mark_modified=snap_cfg.get("mark_modified", True)) if diff else (
             "本周首次生成，全部作为基线，未标新增。")
         src_label = src.name if src else f"腾讯文档 {doc_id}"
         rep = f"生成时间：{datetime.now():%Y-%m-%d %H:%M:%S}\n源文件：{src_label}\n\n" + rep
-        sp = save_snapshot(sdir, today, tag, src_label, items, report=rep)
-        print(f"\n快照：{sp.name}（{len(items)} 条）")
+        sp = save_snapshot(sdir, today, tag, src_label, main_items, report=rep)
+        print(f"\n快照：{sp.name}（{len(main_items)} 条）")
         if snap_cfg.get("archive_output", True):
             adir = sdir / today.isoformat()
             adir.mkdir(parents=True, exist_ok=True)

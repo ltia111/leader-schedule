@@ -326,6 +326,58 @@ def week_label(items: list, year: Optional[int] = None) -> str:
     return f"（{a[0]}.{a[1]}-{b[0]}.{b[1]}）"
 
 
+# ---------- 周区间（工作表命名 / 本周下周切分都用这一套） ----------
+def monday_of(d: date) -> date:
+    """取某天所在周的周一。"""
+    return d - timedelta(days=d.weekday())
+
+
+def tag_of_week(mon: date) -> str:
+    """周区间标签，用于工作表名和文件名：20261109-20261115。"""
+    sun = mon + timedelta(days=6)
+    return f"{mon:%Y%m%d}-{sun:%Y%m%d}"
+
+
+def week_range_label(mon: date) -> str:
+    """副标题：本周 (11.9-11.15)。"""
+    sun = mon + timedelta(days=6)
+    return f"（{mon.month}.{mon.day}-{sun.month}.{sun.day}）"
+
+
+def item_date(it, year: Optional[int] = None) -> Optional[date]:
+    """把事项的 (月, 日) 还原成日期；解析不出的返回 None。"""
+    day = getattr(getattr(it, "info", None), "day", None)
+    if not day:
+        return None
+    y = _y(year)
+    try:
+        return date(y, int(day[0]), int(day[1]))
+    except (ValueError, TypeError):
+        return None
+
+
+def split_by_week(items: list, mon: date, year: Optional[int] = None) -> tuple:
+    """按「本周 / 下周 / 更远」三档切开。
+
+    返回 (本周, 下周, 更远)。无日期的事项归入本周——它们本来就是
+    要人工确认的，放在主表上最容易被看见。
+    """
+    this_week, next_week, far = [], [], []
+    for it in items:
+        d = item_date(it, year)
+        if d is None:
+            this_week.append(it)
+            continue
+        delta = (d - mon).days
+        if 0 <= delta <= 6:
+            this_week.append(it)
+        elif 7 <= delta <= 13:
+            next_week.append(it)
+        else:
+            far.append(it)
+    return this_week, next_week, far
+
+
 # ---------- 参会人员排版 ----------
 # 原表规律：第一行行领导，第二行起是部门/其他人。
 # 填报人常写成「李书记 机构部」挤在一行，这里统一拆成两行。

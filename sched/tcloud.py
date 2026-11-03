@@ -151,6 +151,20 @@ def write_cell(file_id: str, sheet_id: str, row: int, col: int, text: str) -> No
     })
 
 
+def write_cells(file_id: str, sheet_id: str, cells: list[tuple[int, int, str]]) -> None:
+    """批量写多格，一次调用。cells 为 [(row, col, text)]，0-based。
+
+    含换行的内容必须走这条路——CSV 模式下换行会把一行拆成两行。
+    """
+    if not cells:
+        return
+    call("sheet-mcp", "set_range_value", {
+        "file_id": file_id, "sheet_id": sheet_id,
+        "values": [{"row": r, "col": c, "value_type": "STRING", "string_value": v}
+                   for r, c, v in cells],
+    }, timeout=120)
+
+
 def sheet_size(file_id: str, sheet_id: str) -> tuple[int, int]:
     """返回 (行数, 列数)，取不到就给保守值。"""
     for s in sheet_list(file_id):

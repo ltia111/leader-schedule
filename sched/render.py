@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
-"""出表引擎：把 Item 列表渲染成三份 xlsx（登记表 / 打印版 / 李行长版）。"""
+"""出表引擎：把 Item 列表渲染成三份 xlsx（登记表 / 打印版 / 李行长版）。
+
+一份工作簿里可以有多张工作表：
+    第 1 张 = 本周（主表），表名形如「20261109-20261115」
+    第 2 张 = 下周（预告），表名形如「20261116-20261122」
+表名直接用周区间，打印、发人、存档时一眼能看出这是哪一周。
+"""
 from __future__ import annotations
 
 import math
@@ -56,8 +62,9 @@ def _row_height(it: Item, cfg: dict) -> float:
     return max(cfg["layout"]["height_new_row"], lines * 16 + 6)
 
 
-def build(items: list, note: str, meta: dict, mode: str, cfg: dict) -> Workbook:
-    """mode: 登记表 / 打印版 / 领导版（最后一份叫什么由 outputs.leader_label 决定）"""
+def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
+           tag: str) -> None:
+    """把一组事项画到 ws 上（工作表名、列宽、标题、表头、表体、说明行、页面设置）。"""
     colors = cfg["colors"]
     layout = cfg["layout"]
     leader_mode = cfg.get("outputs", {}).get("leader_label", "领导版")
@@ -66,9 +73,7 @@ def build(items: list, note: str, meta: dict, mode: str, cfg: dict) -> Workbook:
     rows = [it for it in items if it.li] if mode == leader_mode else list(items)
     groups = group_by_day(rows)
 
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "日程表"
+    ws.title = tag or "日程表"
 
     # ---- 列宽 ----
     for col, w in layout["columns"].items():
@@ -145,6 +150,17 @@ def build(items: list, note: str, meta: dict, mode: str, cfg: dict) -> Workbook:
             body_first = False
             r += 1
 
+    # ---- 空表提示（下周还没人填时，别让人以为是程序坏了）----
+    if not rows:
+        hint = meta.get("empty_hint") or ""
+        if hint:
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=8)
+            c = ws.cell(r, 1, hint)
+            c.font = Font(name="宋体", size=11, color="FF808080")
+            c.alignment = Alignment(horizontal="center", vertical="center")
+            ws.row_dimensions[r].height = 30
+            r += 1
+
     # ---- 说明行 ----
     note_row = r
     ws.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=8)
@@ -173,4 +189,26 @@ def build(items: list, note: str, meta: dict, mode: str, cfg: dict) -> Workbook:
     ws.print_options.horizontalCentered = True
     ws.print_title_rows = "3:3"
     ws.freeze_panes = "A4"
+
+
+def build(items: list, note: str, meta: dict, mode: str, cfg: dict,
+          extra: Optional[list] = None) -> Workbook:
+    """mode: 登记表 / 打印版 / 领导版（最后一份叫什么由 outputs.leader_label 决定）
+
+    extra：追加的工作表，元素为 (表名, 事项列表, 副标题, 说明行, 空表提示)。
+            用来放「下周预告」，主表永远是第 1 张。
+    """
+    wb = Workbook()
+    _paint(wb.active, items, note, meta, mode, cfg, meta.get("tag"))
+
+    for spec in (extra or []):
+        tag, its, sub, nt = spec[0], spec[1], spec[2], spec[3]
+        hint = spec[4] if len(spec) > 4 else ""
+        ws = wb.create_sheet()
+        m = dict(meta)
+        m["subtitle"] = sub
+        m["empty_hint"] = hint
+        _paint(ws, its, nt or note, m, mode, cfg, tag)
+
+    wb.active = 0          # 打开就停在本周那张
     return wb
