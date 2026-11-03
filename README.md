@@ -142,7 +142,18 @@ pip install -r requirements.txt
 
 ### 2. 改配置
 
-打开 `config.json`，只需要改这几处：
+**推荐**建一个 `config.local.json`（已在 `.gitignore` 里），只写你要改的几项，它会覆盖 `config.json` 的同名值。
+这样以后 `git pull` 更新代码不会冲突，你的个人设置也不会被上传：
+
+```json
+{
+  "paths": {"source_dir": "D:/日程/源表目录"},
+  "doc": {"title": "XX分行班子成员日程表"},
+  "outputs": {"leader_label": "领导版"}
+}
+```
+
+也可以直接改 `config.json`，效果一样。要改的就这几处：
 
 ```json
 {
@@ -345,48 +356,79 @@ python tools/rollover.py <file_id>             # 确认后正式翻页
 
 出完表自动把三份 xlsx 发到指定邮箱，发成功后再往手机推一条「已发送」。
 
-### 9.1 一次性配置
+**不需要改任何代码**。谁用谁配，配一次就行，配好的东西不会进 Git。
+
+### 9.1 三个配置文件，各管一件事
+
+| 文件 | 存什么 | 要不要改 | 进 Git 吗 |
+|---|---|---|---|
+| `config.json` | 通用默认值：配色、版式、表头文字 | 一般不用改 | 会，所有人共享 |
+| `config.local.json` | **你的**收件人、抄送、附件范围、源文件路径 | 向导自动写 | 不会 |
+| `secrets.json` | **你的** SMTP 授权码、推送 token | 向导自动写 | 不会 |
+
+加载顺序是 `config.json` ← `config.local.json` 覆盖。所以 `config.json` 里 `mail.to` 是空数组，
+别人 clone 下来跑 `--mail`，只会跳出配置向导，不会把表发到原作者邮箱。
+
+想回到出厂默认？删掉 `config.local.json` 和 `secrets.json` 即可。
+
+### 9.2 第一次用：跑一次向导
 
 ```bash
-python tools/setup_mail.py
+python tools/setup_mail.py        # Windows 也可以双击「配置邮件推送.bat」
 ```
 
-向导会问四样东西，直接回车用默认值：
+三步，每步都能直接回车用默认值：
 
-| 问什么 | 填什么 | 去哪拿 |
+| 步骤 | 问你什么 | 说明 |
 |---|---|---|
-| 发件邮箱 | 默认 `405790528@qq.com` | — |
-| SMTP 授权码 | **16 位授权码，不是登录密码** | QQ 邮箱网页版 → 设置 → 账号 → 开启「IMAP/SMTP服务」→ 按提示验证，会显示授权码 |
-| SMTP 服务器 / 端口 | 默认 `smtp.qq.com` / `465` | 不用改 |
-| PushPlus token | 微信扫码后首页复制 | [pushplus.plus](https://www.pushplus.plus) 微信扫码登录，并关注它的服务号，否则手机收不到 |
+| 1 | 发件邮箱 | 填你自己的任意邮箱。**按域名自动识别 SMTP 服务器**（见下表），回车确认即可，企业邮箱可手填 |
+| 1 | SMTP 授权码 | 屏幕上有「去哪拿」的提示，输入时不显示、不进命令行历史 |
+| 2 | 收件人 | 表要发给谁，多个用逗号隔开；顺带问抄送和附件范围 |
+| 3 | PushPlus token | 可不填，跳过就只写本地日志 |
 
-填完立即问你要不要发一封测试邮件 + 一条测试推送，选 `y` 就能当场验证。
+支持任意邮箱，常见域名会自动填好服务器和端口：
 
-密钥写在 `secrets.json`，该文件在 `.gitignore` 里，**不会进 Git**。模板见 `secrets.example.json`。
-也支持环境变量（优先级更高）：`SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM_NAME`。
+| 你的邮箱 | 自动识别的服务器 |
+|---|---|
+| `@qq.com` `@foxmail.com` `@vip.qq.com` | `smtp.qq.com:465` |
+| `@163.com` `@126.com` `@yeah.net` | `smtp.163.com` / `smtp.126.com` / `smtp.yeah.net`，均 465 |
+| `@sina.com` `@sohu.com` `@139.com` | 对应 smtp 服务器，465 |
+| `@aliyun.com` `@mxhichina.com` | `smtp.aliyun.com` / `smtp.mxhichina.com`，465 |
+| `@outlook.com` `@hotmail.com` `@live.com` | `smtp-mail.outlook.com:587`（STARTTLS） |
+| `@gmail.com` | `smtp.gmail.com:465` |
+| 公司邮箱（如 `@yourcompany.com`） | 默认猜 `smtp.yourcompany.com:465`，不对就手填 IT 给的地址 |
 
-### 9.2 日常使用
+> **授权码不是登录密码。** QQ/163/126 必须在网页版设置里单独开启 SMTP 服务并生成授权码；
+> Gmail/Outlook 要用「应用专用密码」（需先开两步验证）。填登录密码一律报 535。
+
+配完向导会问要不要发测试邮件，选 `y` 当场验证能不能通。
+
+也支持环境变量（优先级最高，适合放在服务器/CI 上）：
+`SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM_NAME`。
+
+### 9.3 日常使用
 
 ```bash
-python build.py --doc WDgpZLEjRwaG --mail     # 出表 + 发邮件 + 推手机
-python build.py --mail-dry                    # 只演练：打印完整邮件正文，不真发
-python build.py --mail --mail-to a@b.com      # 临时改收件人（可重复，覆盖配置）
+python build.py --doc <你的文档ID> --mail    # 出表 + 发邮件 + 推手机
+python build.py --mail-dry                   # 只演练：打印完整邮件正文，不真发
+python build.py --mail --mail-to a@b.com     # 临时改收件人（可重复，覆盖配置）
 ```
 
-收件人、抄送、附件范围都在 `config.json` 的 `mail` 段：
+如果还没配过收件人就直接加 `--mail`，程序会**自动把向导拉起来**，配完继续发，不用中断重跑。
+
+个人收件人在 `config.local.json`：
 
 ```json
 "mail": {
-  "to": ["405790528@qq.com", "liut54@spdb.com.cn"],
+  "to": ["zhang@qq.com", "li@company.com"],
   "cc": [],
-  "attach": "all",
-  "subject": "南京分行班子成员日程表（{tag}）"
+  "attach": "all"
 }
 ```
 
-`attach` 写 `"all"` 发三份，也可以写 `["打印版", "李行长"]` 按后缀挑。
+`attach` 写 `"all"` 发三份，也可以写 `["打印版", "李行长"]` 按文件名后缀挑。
 
-### 9.3 邮件长什么样
+### 9.4 邮件长什么样
 
 ```
 主题：南京分行班子成员日程表（20261109-20261115）
@@ -405,7 +447,7 @@ python build.py --mail --mail-to a@b.com      # 临时改收件人（可重复�
 
 发成功后手机收到：`本周（11.9-11.15）／事项 14 项，李行长 5 项／邮件已发至 …／附件 3 个 · 14:30`
 
-### 9.4 通知通道
+### 9.5 通知通道
 
 `config.json` 的 `notify.channels` 是个有序列表，**推到一个成功就停**：
 
@@ -422,7 +464,7 @@ python build.py --mail --mail-to a@b.com      # 临时改收件人（可重复�
 单独测通道：
 
 ```bash
-python -m sched.mailer --to 405790528@qq.com     # 测发信
+python -m sched.mailer --to 你的邮箱@example.com   # 测发信
 python -m sched.notify                            # 测推送
 ```
 

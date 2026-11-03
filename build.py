@@ -38,9 +38,33 @@ def modes_of(cfg: dict) -> list:
     return [("登记表", "-登记表"), ("打印版", "-打印版"), (leader, f"-{leader}")]
 
 
+def _deep_update(base: dict, extra: dict) -> dict:
+    """把 extra 递归合并进 base，value 是字典就往下钻，否则直接覆盖。"""
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _deep_update(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
 def load_cfg() -> dict:
+    """读 config.json，再用 config.local.json 覆盖。
+
+    config.json      = 通用默认值，随仓库分发，所有人一样
+    config.local.json = 个人设置（收件人、路径等），已在 .gitignore 里
+    这样别人 clone 下来不用改 config.json，也不会把表发到原作者邮箱。
+    """
     with open(ROOT / "config.json", encoding="utf-8") as f:
-        return json.load(f)
+        cfg = json.load(f)
+    local = ROOT / "config.local.json"
+    if local.exists():
+        try:
+            with open(local, encoding="utf-8") as f:
+                _deep_update(cfg, json.load(f))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"[提醒] config.local.json 有问题，已忽略：{e}")
+    return cfg
 
 
 def parse_monday(text: str) -> date | None:
@@ -105,7 +129,14 @@ def resolve_source(cfg: dict, explicit: str | None) -> Path:
                 if "模板" not in f.name and not f.name.startswith("~$")]
         if hits:
             return max(hits, key=lambda f: f.stat().st_mtime)
-    return Path(p["source"])
+    src = (p.get("source") or "").strip()
+    if not src:
+        raise SystemExit(
+            "[错误] 没找到要处理的登记表。三种办法：\n"
+            "  1. 命令行指定：python build.py --source 路径/xxx登记表.xlsx\n"
+            "  2. 用在线填报：python build.py --doc 你的腾讯文档ID\n"
+            "  3. 在 config.local.json 里配 paths.source_dir（放登记表的文件夹）")
+    return Path(src)
 
 
 def main() -> int:
@@ -412,6 +443,26 @@ def mail_and_notify(cfg: dict, args, produced: list, title: str, tag: str,
 
     mcfg = cfg.get("mail") or {}
     to = [a for a in (args.mail_to or mcfg.get("to") or []) if a]
+
+    # 第一次用：一个收件人都没有，直接把配置向导拉起来，免得还要翻文档
+    if not to:
+        if dry:
+            print("\n还没设置收件人，本次只预览不发。")
+            print("  一次性配置：python tools/setup_mail.py")
+            print("  临时指定：  --mail-to 你的邮箱@example.com")
+            return True
+        print("\n还没设置收件人，先花一分钟配一下（只做一次）")
+        print("-" * 40)
+        import subprocess
+        subprocess.run([sys.executable, str(ROOT / "tools" / "setup_mail.py")])
+        cfg = load_cfg()
+        mcfg = cfg.get("mail") or {}
+        to = [a for a in (mcfg.get("to") or []) if a]
+        print("-" * 40)
+        if not to:
+            print("[跳过] 仍然没有收件人，本次只出表不发邮件。")
+            return True
+
     cc = [a for a in (mcfg.get("cc") or []) if a]
 
     # attach: "all" 或 ["登记表", "打印版", "李行长"] 这种按文件名后缀挑

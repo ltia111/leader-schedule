@@ -16,7 +16,7 @@ secrets.json 示例（放在项目根目录，与 build.py 同级）::
       "mail": {
         "host": "smtp.qq.com",
         "port": 465,
-        "user": "405790528@qq.com",
+        "user": "your-name@qq.com",
         "password": "这里填授权码不是登录密码",
         "from_name": "日程表助手"
       }
@@ -40,14 +40,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SECRETS_PATH = ROOT / "secrets.json"
 
-# 常见邮箱的默认参数，省得每次填
+# 常见邮箱的默认参数，省得每次填。企业邮箱按 smtp.<域名> 猜。
 PRESETS = {
     "qq.com": {"host": "smtp.qq.com", "port": 465},
     "foxmail.com": {"host": "smtp.qq.com", "port": 465},
+    "vip.qq.com": {"host": "smtp.qq.com", "port": 465},
     "163.com": {"host": "smtp.163.com", "port": 465},
     "126.com": {"host": "smtp.126.com", "port": 465},
+    "yeah.net": {"host": "smtp.yeah.net", "port": 465},
+    "sina.com": {"host": "smtp.sina.com", "port": 465},
+    "sohu.com": {"host": "smtp.sohu.com", "port": 465},
+    "139.com": {"host": "smtp.139.com", "port": 465},
+    "aliyun.com": {"host": "smtp.aliyun.com", "port": 465},
+    "mxhichina.com": {"host": "smtp.mxhichina.com", "port": 465},
     "outlook.com": {"host": "smtp-mail.outlook.com", "port": 587},
     "hotmail.com": {"host": "smtp-mail.outlook.com", "port": 587},
+    "live.com": {"host": "smtp-mail.outlook.com", "port": 587},
     "gmail.com": {"host": "smtp.gmail.com", "port": 465},
 }
 

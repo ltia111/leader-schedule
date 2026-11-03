@@ -2,8 +2,8 @@
   "version": "0.2",
   "year": null,
   "paths": {
-    "source": "E:/工作/行领导工作日程表/自动化项目制作/南京分行班子成员日程表（20261101）-登记表.xlsx",
-    "source_dir": "E:/工作/行领导工作日程表/自动化项目制作",
+    "source": "",
+    "source_dir": "",
     "source_pattern": "*登记表.xlsx",
     "output_dir": "output",
     "backup_dir": "backups"
@@ -16,7 +16,16 @@
     "text_red": "FF0000"
   },
   "layout": {
-    "columns": {"A": 6.25, "B": 3.625, "C": 24.5, "D": 20.875, "E": 17.875, "F": 34.625, "G": 13.125, "H": 15.5},
+    "columns": {
+      "A": 6.25,
+      "B": 3.625,
+      "C": 24.5,
+      "D": 20.875,
+      "E": 17.875,
+      "F": 34.625,
+      "G": 13.125,
+      "H": 15.5
+    },
     "height_title": 33,
     "height_subtitle": 33,
     "height_header": 36,
@@ -58,7 +67,7 @@
     "leader_label": "李行长"
   },
   "mail": {
-    "to": ["405790528@qq.com", "liut54@spdb.com.cn"],
+    "to": [],
     "cc": [],
     "attach": "all",
     "subject": "南京分行班子成员日程表（{tag}）"
@@ -66,18 +75,57 @@
   "notify": {
     "enabled": true,
     "title": "日程表已发送",
-    "channels": ["wecom_bot", "pushplus", "serverchan", "log"]
+    "channels": [
+      "pushplus",
+      "wecom_bot",
+      "serverchan",
+      "log"
+    ]
   },
   "people": {
     "format": true,
     "extra_leaders": [],
     "leader_column": "李行长参加",
-    "leader_keys": ["李书记", "班子全体", "班子成员", "李行长"],
-    "optional": ["刘涛"]
+    "leader_keys": [
+      "李书记",
+      "班子全体",
+      "班子成员",
+      "李行长"
+    ],
+    "optional": [
+      "刘涛"
+    ]
   },
   "page": {
-    "登记表": {"orientation": "landscape", "fit": false, "margin": [0.3543, 0.3543, 0.52, 0.53]},
-    "打印版": {"orientation": "portrait", "fit": true, "margin": [0.3542, 0.3542, 0.3222, 0.1375]},
-    "李行长": {"orientation": "portrait", "fit": true, "margin": [0.3542, 0.3542, 0.3222, 0.1375]}
+    "登记表": {
+      "orientation": "landscape",
+      "fit": false,
+      "margin": [
+        0.3543,
+        0.3543,
+        0.52,
+        0.53
+      ]
+    },
+    "打印版": {
+      "orientation": "portrait",
+      "fit": true,
+      "margin": [
+        0.3542,
+        0.3542,
+        0.3222,
+        0.1375
+      ]
+    },
+    "李行长": {
+      "orientation": "portrait",
+      "fit": true,
+      "margin": [
+        0.3542,
+        0.3542,
+        0.3222,
+        0.1375
+      ]
+    }
   }
 }
