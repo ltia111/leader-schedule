@@ -384,7 +384,11 @@ python tools/setup_paths.py      # 或双击「设置保存路径.bat」
 | `rows` / `cols` | 锁住前几行、前几列，默认 1 行 20 列（只锁表头，正文完全放开） |
 
 ### `page`
-三份表的页面设置：`orientation`（landscape/portrait）、`fit`（是否缩放至一页）、`margin`（左右上下页边距，英寸）。
+三份表的页面设置：`orientation`（landscape/portrait）、`fit`（是否缩放至一页）、`margin`（左右上下页边距，英寸）、`auto_scale`（缩放比例按内容自动算）。
+
+`auto_scale` 打开时（默认），程序量出整张表的实际宽度和高度，算出刚好放进一页 A4 的百分比，写进 `scale`。这样在 Excel、WPS、系统打印预览里看到的比例都一样；关掉则改用 `fitToPage`，由各软件自己算，不同软件结果会不同。
+
+登记表不建议开启（`fit: false`），它在屏幕上看，保持原大小即可。
 
 ---
 

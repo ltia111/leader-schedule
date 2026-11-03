@@ -22,6 +22,21 @@ THIN = Side(style="thin", color="FF000000")
 DOUBLE = Side(style="double", color="FF000000")
 NO_SIDE = Side(style=None)
 
+
+def _rgb(color: str) -> str:
+    """把 6 位颜色补成 8 位 ARGB。
+
+    openpyxl 遇到 6 位的 "294A93" 会在前面补 0 变成 "00294A93"，
+    而这个 00 是 alpha（透明度）通道。Excel 通常忽略它，但 WPS 会按
+    半透明渲染，表头看起来就没颜色了。所以统一补 FF。
+    """
+    s = str(color or "").strip().lstrip("#")
+    if len(s) == 6:
+        return "FF" + s.upper()
+    if len(s) == 8:
+        return s.upper()
+    return "FF000000"
+
 BODY_ALIGN = {
     1: ("center", False, 0),   # A 序号
     2: ("center", False, 0),   # B ●
@@ -78,28 +93,26 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
     # ---- 列宽 ----
     for col, w in layout["columns"].items():
         ws.column_dimensions[col].width = w
-    for i in range(9, 27):
-        ws.column_dimensions[get_column_letter(i)].width = 9.0
 
     # ---- 标题 ----
     ws.merge_cells("A1:H1")
     c = ws.cell(1, 1, meta.get("title") or cfg.get("doc", {}).get("title")
                 or "班子成员日程表")
-    c.font = Font(name="黑体", size=20, bold=True)
+    c.font = Font(name="黑体", size=20, bold=True, color=_rgb("000000"))
     c.alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[1].height = layout["height_title"]
 
     subtitle = meta.get("subtitle") or week_label(items, year)
     ws.merge_cells("A2:H2")
     c = ws.cell(2, 1, subtitle)
-    c.font = Font(name="黑体", size=16, bold=True)
+    c.font = Font(name="黑体", size=16, bold=True, color=_rgb("000000"))
     c.alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[2].height = layout["height_subtitle"]
 
     # ---- 表头 ----
     headers = ["序号", "事项", "", "时间", "地点", "参会人员", "材料准备", "备注"]
-    hfill = PatternFill("solid", fgColor=colors["header_bg"])
-    hfont = Font(name="宋体", size=11, bold=True, color=colors["header_fg"])
+    hfill = PatternFill("solid", fgColor=_rgb(colors["header_bg"]))
+    hfont = Font(name="宋体", size=11, bold=True, color=_rgb(colors["header_fg"]))
     for i, h in enumerate(headers, 1):
         c = ws.cell(3, i, h if h else None)
         c.fill = hfill
@@ -113,8 +126,8 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
     r = 4
     seq_no = 0
     body_first = True
-    fill_tbd = PatternFill("solid", fgColor=colors["row_tbd"])
-    fill_new = PatternFill("solid", fgColor=colors["row_new"])
+    fill_tbd = PatternFill("solid", fgColor=_rgb(colors["row_tbd"]))
+    fill_new = PatternFill("solid", fgColor=_rgb(colors["row_new"]))
 
     for _, group in groups:
         is_first_of_day = True
@@ -126,9 +139,9 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
             for ci, val in enumerate(values, 1):
                 c = ws.cell(r, ci, val)
                 size = 8 if ci == 2 else 10
-                fnt_color = None
+                fnt_color = _rgb("000000")
                 if ci == 5 and ("待定" in str(val or "")):
-                    fnt_color = colors["text_red"]
+                    fnt_color = _rgb(colors["text_red"])
                 c.font = Font(name="宋体", size=size, bold=True, color=fnt_color)
                 h_align, wrap, ind = BODY_ALIGN[ci]
                 c.alignment = Alignment(horizontal=h_align, vertical="center",
@@ -177,18 +190,59 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
                 "margin": [0.3542, 0.3542, 0.3222, 0.1375]})
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = page["orientation"]
-    if page["fit"]:
-        ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
-        ws.page_setup.fitToWidth = 1
-        ws.page_setup.fitToHeight = 1
     l, rr, t, b = page["margin"]
     ws.page_margins.left, ws.page_margins.right = l, rr
     ws.page_margins.top, ws.page_margins.bottom = t, b
     ws.page_margins.header = 0.3146
     ws.page_margins.footer = 0.3146
+
+    if page.get("fit"):
+        if page.get("auto_scale", True):
+            # 自己算一个明确的缩放比例写进去。比 fitToPage 稳——
+            # 后者由 Excel/WPS 各自计算，不同软件算出来的不一样，
+            # 打印预览里看到的和实际打出来的容易对不上。
+            ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=False)
+            ws.page_setup.scale = _auto_scale(ws)
+        else:
+            ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+            ws.page_setup.fitToWidth = 1
+            ws.page_setup.fitToHeight = 1
     ws.print_options.horizontalCentered = True
     ws.print_title_rows = "3:3"
     ws.freeze_panes = "A4"
+
+
+def _auto_scale(ws, ncols: int = 8) -> int:
+    """按内容估算打印缩放百分比，让整张表刚好落在一页里。
+
+    宽度：openpyxl 的列宽单位是「字符」，1 字符 ≈ 7px，每列再加 5px 内边距。
+    高度：行高单位是磅，72 磅 = 1 英寸。
+    两个方向分别算能放大/缩小到多少，取小的那个。
+    """
+    total_chars = 0.0
+    for i in range(1, ncols + 1):
+        w = ws.column_dimensions[get_column_letter(i)].width
+        total_chars += (w or 8.43)
+    width_in = (total_chars * 7 + 5 * (ncols + 1)) / 96.0
+
+    height_pt = 0.0
+    for r in range(1, ws.max_row + 1):
+        rd = ws.row_dimensions.get(r)
+        height_pt += (rd.height if rd and rd.height else 14.25)
+    height_in = height_pt / 72.0
+
+    if width_in <= 0 or height_in <= 0:
+        return 100
+
+    # A4：210×297mm
+    landscape = ws.page_setup.orientation == "landscape"
+    page_w, page_h = (11.69, 8.27) if landscape else (8.27, 11.69)
+    m = ws.page_margins
+    avail_w = page_w - (m.left or 0) - (m.right or 0)
+    avail_h = page_h - (m.top or 0) - (m.bottom or 0)
+
+    pct = min(avail_w / width_in, avail_h / height_in) * 100
+    return max(30, min(100, int(pct)))
 
 
 def build(items: list, note: str, meta: dict, mode: str, cfg: dict,
