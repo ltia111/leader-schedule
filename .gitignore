@@ -5,6 +5,7 @@ snapshots/
 data/
 示例/
 templates/
+.archive/
 
 # ---------- Python ----------
 __pycache__/

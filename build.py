@@ -26,8 +26,8 @@ from sched.core import (check_li, format_people, item_date, monday_of,
                         read_items, sort_items, split_by_week, tag_of_week,
                         validate, week_dates, week_range_label)
 from sched.render import build
-from sched.snapshot import (apply_diff, compare, latest_baseline, save_snapshot,
-                            snapshot_dir)
+from sched.snapshot import (apply_diff, archive_dir, compare, latest_baseline,
+                            save_snapshot, snapshot_dir)
 
 ROOT = Path(__file__).resolve().parent
 
@@ -380,7 +380,7 @@ def main() -> int:
         sp = save_snapshot(sdir, today, tag, src_label, main_items, report=rep)
         print(f"\n快照：{sp.name}（{len(main_items)} 条）")
         if snap_cfg.get("archive_output", True):
-            adir = sdir / today.isoformat()
+            adir = archive_dir(sdir, today, tag)
             adir.mkdir(parents=True, exist_ok=True)
             for f in produced:
                 shutil.copy2(f, adir / f.name)

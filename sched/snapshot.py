@@ -219,14 +219,31 @@ def compare(baseline_items: list, current_items: list,
 
 
 # ---------- 快照读写 ----------
+SEP = "__"      # 日期与周区间的分隔符，避免同一天出两周时互相覆盖
+
+
 def snapshot_dir(root: Path, name: str = "snapshots") -> Path:
     return root / name
+
+
+def stem_of(day: date, week: str = "") -> str:
+    """快照文件名主干。带周区间时形如 2026-11-03__20261102-20261108。
+
+    为什么要带周：同一天里如果先出本周表、再出下周表，只用日期当文件名
+    会让后一份覆盖前一份，第二份就找不到自己的基线了。
+    """
+    return f"{day.isoformat()}{SEP}{week}" if week else day.isoformat()
+
+
+def archive_dir(dir_path: Path, day: date, week: str = "") -> Path:
+    """当天最终版归档目录，同样按周区分。"""
+    return dir_path / stem_of(day, week)
 
 
 def save_snapshot(dir_path: Path, day: date, week: str, src_name: str,
                   items: list, report: str = "") -> Path:
     dir_path.mkdir(parents=True, exist_ok=True)
-    path = dir_path / f"{day.isoformat()}.json"
+    path = dir_path / f"{stem_of(day, week)}.json"
     payload = {
         "date": day.isoformat(),
         "week": week,
@@ -238,20 +255,24 @@ def save_snapshot(dir_path: Path, day: date, week: str, src_name: str,
         json.dump(payload, f, ensure_ascii=False, indent=1)
 
     if report:
-        adir = dir_path / day.isoformat()
+        adir = archive_dir(dir_path, day, week)
         adir.mkdir(parents=True, exist_ok=True)
         (adir / "对比说明.txt").write_text(report, encoding="utf-8")
     return path
 
 
 def load_all(dir_path: Path) -> list:
-    """返回 [(日期, 数据, 路径)]，按日期升序；坏文件跳过。"""
+    """返回 [(日期, 数据, 路径)]，按日期升序；坏文件跳过。
+
+    兼容两种文件名：老格式 2026-11-03.json、新格式 2026-11-03__20261102-20261108.json。
+    取日期只看 SEP 之前那半截。
+    """
     out = []
     if not dir_path.is_dir():
         return out
     for f in sorted(dir_path.glob("*.json")):
         try:
-            d = date.fromisoformat(f.stem)
+            d = date.fromisoformat(f.stem.split(SEP)[0])
         except ValueError:
             continue
         try:
@@ -276,9 +297,11 @@ def latest_baseline(dir_path: Path, today: date, week: str,
             want = date.fromisoformat(force)
         except ValueError:
             return None, None
-        for sd, data, f in snaps:
-            if sd == want:
-                return data, f
+        hits = [x for x in snaps if x[0] == want]
+        # 同一天可能有多周的快照，优先取同一周的那份
+        hits.sort(key=lambda x: x[1].get("week") != week)
+        if hits:
+            return hits[0][1], hits[0][2]
         return None, None
 
     cands = [x for x in snaps if x[0] < today and x[1].get("week") == week]
