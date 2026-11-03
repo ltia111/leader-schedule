@@ -119,6 +119,10 @@ def main() -> int:
     ap.add_argument("--no-snapshot", action="store_true", help="不读写快照，不标新增")
     ap.add_argument("--no-next", action="store_true", help="不生成「下周预告」工作表")
     ap.add_argument("--out", help="输出目录（默认用配置里的 output）")
+    ap.add_argument("--mail", action="store_true", help="出表后把结果邮件发给收件人，并推送到手机")
+    ap.add_argument("--mail-to", action="append", metavar="邮箱",
+                    help="临时指定收件人（可重复，覆盖配置里的 to）")
+    ap.add_argument("--mail-dry", action="store_true", help="只演练邮件内容，不真发")
     args = ap.parse_args()
 
     cfg = load_cfg()
@@ -390,7 +394,83 @@ def main() -> int:
         print(f"\n完成 {len(produced)} 个，另有 {len(locked)} 个因文件被占用未写入。")
     else:
         print(f"\n完成，共 {len(produced)} 个文件，输出目录：{out_dir}")
+
+    # ---------- 发邮件 + 推送到手机 ----------
+    if (args.mail or args.mail_dry) and produced:
+        if mail_and_notify(cfg, args, produced, default_title, tag, main_mon,
+                           main_items, li_items, leader_label, dry=args.mail_dry):
+            return 0
+        return 4
     return 0
+
+
+def mail_and_notify(cfg: dict, args, produced: list, title: str, tag: str,
+                    mon: date, main_items: list, li_items: list,
+                    leader_label: str, dry: bool = False) -> bool:
+    """把出表结果发邮件，成功后推到手机。返回是否成功。"""
+    from sched import mailer, notify
+
+    mcfg = cfg.get("mail") or {}
+    to = [a for a in (args.mail_to or mcfg.get("to") or []) if a]
+    cc = [a for a in (mcfg.get("cc") or []) if a]
+
+    # attach: "all" 或 ["登记表", "打印版", "李行长"] 这种按文件名后缀挑
+    picks = mcfg.get("attach") or "all"
+    if picks == "all":
+        att = list(produced)
+    else:
+        att = [p for p in produced if any(p.stem.endswith(f"-{k}") for k in picks)] or list(produced)
+
+    span = week_range_label(mon)          # 形如（11.2-11.8），自带全角括号
+    n, nli = len(main_items), len(li_items)
+    name_list = "\n".join(f"  - {p.name}" for p in att)
+    body = (
+        f"本周{span}班子成员日程表已生成。\n\n"
+        f"事项合计 {n} 项，其中{leader_label}参加 {nli} 项。\n\n"
+        f"附件 {len(att)} 个：\n{name_list}\n\n"
+        f"说明：待定日程以「黄色」标注，时间地点以最终通知为准；"
+        f"当日更新的日程以「浅蓝色」标注。\n"
+        f"周区间：{tag}\n"
+        f"生成时间：{datetime.now():%Y-%m-%d %H:%M:%S}\n"
+    )
+    subject = (mcfg.get("subject") or "南京分行班子成员日程表（{tag}）").format(tag=tag, span=span)
+
+    print("\n发邮件：")
+    print(f"  收件人：{'、'.join(to) or '(未配置)'}")
+    print(f"  附件：{'、'.join(p.name for p in att)}")
+    if dry:
+        print("\n----- 邮件预览 -----")
+        print(f"主题：{subject}")
+        print(f"正文：\n{body}")
+        print("-" * 40)
+    res = mailer.send(to, subject, body, attachments=att, cc_addrs=cc, dry_run=dry)
+    if not res["ok"]:
+        print(f"  [失败] {res['msg']}")
+        notify.push("日程表邮件发送失败",
+                    f"{span} 日程表已生成但邮件没发出去。\n原因：{res['msg']}\n"
+                    f"文件位置：{produced[0].parent}", verbose=True)
+        return False
+
+    print(f"  [成功] {res['msg']}")
+
+    if dry:
+        return True
+
+    # 邮件发成功 → 推手机
+    ncfg = cfg.get("notify") or {}
+    if ncfg.get("enabled", True):
+        msg = (f"本周{span}\n"
+               f"事项 {n} 项，{leader_label} {nli} 项\n"
+               f"邮件已发至 {'、'.join(to)}\n"
+               f"附件 {len(att)} 个 · {datetime.now():%H:%M}")
+        print("推送到手机：")
+        pr = notify.push(ncfg.get("title", "日程表已发送"), msg,
+                         channels=ncfg.get("channels") or None, verbose=True)
+        if not pr["ok"]:
+            print("  [提醒] 没有一个推送通道成功，邮件本身已发出，结果只记在 logs/notify.log")
+
+    return True
+
 
 
 if __name__ == "__main__":

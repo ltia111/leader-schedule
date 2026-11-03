@@ -341,18 +341,108 @@ python tools/rollover.py <file_id>             # 确认后正式翻页
 
 ---
 
-## 九、目录结构
+## 九、邮件发送与手机推送
+
+出完表自动把三份 xlsx 发到指定邮箱，发成功后再往手机推一条「已发送」。
+
+### 9.1 一次性配置
+
+```bash
+python tools/setup_mail.py
+```
+
+向导会问四样东西，直接回车用默认值：
+
+| 问什么 | 填什么 | 去哪拿 |
+|---|---|---|
+| 发件邮箱 | 默认 `405790528@qq.com` | — |
+| SMTP 授权码 | **16 位授权码，不是登录密码** | QQ 邮箱网页版 → 设置 → 账号 → 开启「IMAP/SMTP服务」→ 按提示验证，会显示授权码 |
+| SMTP 服务器 / 端口 | 默认 `smtp.qq.com` / `465` | 不用改 |
+| PushPlus token | 微信扫码后首页复制 | [pushplus.plus](https://www.pushplus.plus) 微信扫码登录，并关注它的服务号，否则手机收不到 |
+
+填完立即问你要不要发一封测试邮件 + 一条测试推送，选 `y` 就能当场验证。
+
+密钥写在 `secrets.json`，该文件在 `.gitignore` 里，**不会进 Git**。模板见 `secrets.example.json`。
+也支持环境变量（优先级更高）：`SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM_NAME`。
+
+### 9.2 日常使用
+
+```bash
+python build.py --doc WDgpZLEjRwaG --mail     # 出表 + 发邮件 + 推手机
+python build.py --mail-dry                    # 只演练：打印完整邮件正文，不真发
+python build.py --mail --mail-to a@b.com      # 临时改收件人（可重复，覆盖配置）
+```
+
+收件人、抄送、附件范围都在 `config.json` 的 `mail` 段：
+
+```json
+"mail": {
+  "to": ["405790528@qq.com", "liut54@spdb.com.cn"],
+  "cc": [],
+  "attach": "all",
+  "subject": "南京分行班子成员日程表（{tag}）"
+}
+```
+
+`attach` 写 `"all"` 发三份，也可以写 `["打印版", "李行长"]` 按后缀挑。
+
+### 9.3 邮件长什么样
+
+```
+主题：南京分行班子成员日程表（20261109-20261115）
+
+本周（11.9-11.15）班子成员日程表已生成。
+
+事项合计 14 项，其中李行长参加 5 项。
+
+附件 3 个：
+  - 南京分行班子成员日程表（20261109-20261115）-登记表.xlsx
+  - 南京分行班子成员日程表（20261109-20261115）-打印版.xlsx
+  - 南京分行班子成员日程表（20261109-20261115）-李行长.xlsx
+
+说明：待定日程以「黄色」标注，时间地点以最终通知为准；当日更新的日程以「浅蓝色」标注。
+```
+
+发成功后手机收到：`本周（11.9-11.15）／事项 14 项，李行长 5 项／邮件已发至 …／附件 3 个 · 14:30`
+
+### 9.4 通知通道
+
+`config.json` 的 `notify.channels` 是个有序列表，**推到一个成功就停**：
+
+| 通道 | 需要什么 | 手机在哪收 |
+|---|---|---|
+| `wecom_bot` | 企业微信群机器人 Webhook | 企业微信 |
+| `pushplus` | pushplus.plus 的 token | 微信服务号 |
+| `serverchan` | Server酱 SendKey | 微信服务号 |
+| `mail` | `secrets.json` 里配 `mail_to` | 邮箱 App |
+| `log` | 什么都不用 | 写 `logs/notify.log` |
+
+建议把 `log` 留在最后兜底。邮件发失败时也会推一条「发送失败 + 原因」，不会静默。
+
+单独测通道：
+
+```bash
+python -m sched.mailer --to 405790528@qq.com     # 测发信
+python -m sched.notify                            # 测推送
+```
+
+---
+
+## 十、目录结构
 
 ```
 .
 ├── build.py                  # 入口：找源表 → 解析 → 排序 → 对比快照 → 出三份表
 ├── config.json               # 全部配置
+├── secrets.example.json      # 密钥模板（复制成 secrets.json 再填）
 ├── requirements.txt
 ├── sched/
 │   ├── core.py               # 数据模型、时间解析、排序、参会人员排版、体检
 │   ├── render.py             # 出表引擎（三份表的排版与配色）
 │   ├── snapshot.py           # 快照存取与差异对比
 │   ├── merge.py              # 腾讯文档多 Sheet 合并 + ● 判定
+│   ├── mailer.py             # SMTP 发信（零依赖，密钥走 secrets.json）
+│   ├── notify.py             # 推送通道：企业微信机器人 / PushPlus / Server酱 / 日志
 │   ├── protect.py            # 填报表保护范围维护
 │   └── tcloud.py             # 腾讯文档 API 薄封装
 ├── tools/
@@ -360,6 +450,7 @@ python tools/rollover.py <file_id>             # 确认后正式翻页
 │   ├── rollover.py           # 每周五翻页：清上周的行，留住提前填的下周内容
 │   ├── reset_doc.py          # 清空全部填报数据，只留表头和格式
 │   ├── protect_all.py        # 补表头锁
+│   ├── setup_mail.py         # 一次性配置发件邮箱与推送（生成 secrets.json）
 │   ├── make_sample.py        # 生成带颜色标记的样例文件
 │   ├── make_button_xlsm.ps1  # 生成带按钮的 Excel 工作簿（Windows）
 │   └── vba_source.txt        # 按钮背后的 VBA 代码
@@ -376,7 +467,7 @@ python tools/rollover.py <file_id>             # 确认后正式翻页
 
 ---
 
-## 十、已知限制
+## 十一、已知限制
 
 1. **表头列顺序固定**（本地模式）。如果用在线模式，列可以按名字乱序，但不能改列名。
 2. **一次只出两周**（本周 + 下周）。日程跨到再下一周时，单源模式会告警并略过；双源模式则一律并入下周表，因为云文档在双源里的定位就是「预告」。
@@ -388,6 +479,6 @@ python tools/rollover.py <file_id>             # 确认后正式翻页
 
 ---
 
-## 十一、License
+## 十二、License
 
 MIT

@@ -21,6 +21,13 @@ env/
 ~$*.xls
 *.tmp
 
+# ---------- 密钥（邮箱授权码 / 推送 key，绝不入库）----------
+secrets.json
+secrets.*.json
+!secrets.example.json
+*.secret
+logs/
+
 # ---------- 本地配置备份 ----------
 config.json.realbak
 config.local.json

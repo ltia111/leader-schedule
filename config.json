@@ -57,6 +57,17 @@
   "outputs": {
     "leader_label": "李行长"
   },
+  "mail": {
+    "to": ["405790528@qq.com", "liut54@spdb.com.cn"],
+    "cc": [],
+    "attach": "all",
+    "subject": "南京分行班子成员日程表（{tag}）"
+  },
+  "notify": {
+    "enabled": true,
+    "title": "日程表已发送",
+    "channels": ["wecom_bot", "pushplus", "serverchan", "log"]
+  },
   "people": {
     "format": true,
     "extra_leaders": [],
