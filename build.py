@@ -154,6 +154,8 @@ def main() -> int:
     ap.add_argument("--mail-to", action="append", metavar="邮箱",
                     help="临时指定收件人（可重复，覆盖配置里的 to）")
     ap.add_argument("--mail-dry", action="store_true", help="只演练邮件内容，不真发")
+    ap.add_argument("--archive", action="store_true",
+                    help="出表后把三份成品按周存到「归档/行领导工作日程表（周区间）/」")
     args = ap.parse_args()
 
     cfg = load_cfg()
@@ -425,6 +427,18 @@ def main() -> int:
         print(f"\n完成 {len(produced)} 个，另有 {len(locked)} 个因文件被占用未写入。")
     else:
         print(f"\n完成，共 {len(produced)} 个文件，输出目录：{out_dir}")
+
+    # ---------- 按周归档成品 ----------
+    if args.archive and produced:
+        from sched import weekly
+        ar = weekly.archive_week(produced, tag, cfg)
+        if ar["dir"]:
+            print(f"\n归档：{ar['dir']}")
+            print(f"  {len(ar['copied'])} 个文件已存入这一周的文件夹")
+            if ar["skipped"]:
+                print("  [提醒] 未归档：" + "、".join(ar["skipped"]))
+        else:
+            print("\n归档：已在配置里关闭，跳过")
 
     # ---------- 发邮件 + 推送到手机 ----------
     if (args.mail or args.mail_dry) and produced:

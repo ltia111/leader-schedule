@@ -43,6 +43,18 @@ def tag_of(mon: date) -> str:
     return f"{mon:%Y%m%d}-{(mon + timedelta(days=6)):%Y%m%d}"
 
 
+def doc_title(mon: date) -> str:
+    """翻页后腾讯文档该叫什么名字。模板在 config.json 的 doc.fill_title。"""
+    from sched import weekly
+    doc = (weekly.load_cfg().get("doc") or {})
+    tpl = doc.get("fill_title") or "{title}（{tag}）"
+    name = doc.get("title") or "班子成员日程表"
+    try:
+        return tpl.format(title=name, tag=tag_of(mon))
+    except (KeyError, IndexError, ValueError):
+        return f"{name}（{tag_of(mon)}）"
+
+
 def current_week(file_id: str) -> date | None:
     """从 data/current_doc.json 读当前主周。"""
     p = ROOT / "data" / "current_doc.json"
@@ -167,6 +179,7 @@ def main() -> int:
                 print(f"  {p['name']:<6} {v[0]:<10} {v[2][:24]}")
 
     if dry:
+        print(f"\n[dry-run] 翻页后会把文档改名为：{doc_title(target)}")
         print("\ndry-run 结束，未改动任何数据。")
         return 0
 
@@ -202,6 +215,16 @@ def main() -> int:
             print(f"  {sum_name:<8} 已清空，等重新出表填充")
 
     save_current_week(file_id, target, sorted(people))
+
+    # 文档标题跟着周次改名，免得文件名长期停在旧周、同事搞不清该填哪周
+    try:
+        title = doc_title(target)
+        tc.call("tencent-docs", "manage.rename_file_title",
+                {"file_id": file_id, "title": title})
+        print(f"\n文档已改名：{title}")
+    except Exception as e:  # noqa: BLE001
+        print(f"\n[提醒] 文档改名失败（数据已翻好，不影响使用）：{e}")
+
     print(f"\n完成。现在这周是 {tag_of(target)}，提前填的内容已排到各表顶部。")
     print("下一步：跑 python build.py --doc %s 出这一周的三份表。" % file_id)
     return 0
