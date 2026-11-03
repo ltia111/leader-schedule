@@ -43,6 +43,8 @@ SUM_HEAD = ["序号", "●", "事项", "时间", "地点", "参会人员", "材�
 CN_WEEK = "一二三四五六日"
 RE_D_CN = re.compile(r"(\d{1,2})\s*月\s*(\d{1,2})\s*日?")
 RE_D_NUM = re.compile(r"(\d{1,2})\s*[-/.]\s*(\d{1,2})(?!\d)")
+# 带年份的写法要排在前面，否则 "2026/11/12" 会被 RE_D_NUM 截成 26 月 11 日
+RE_D_FULL = re.compile(r"(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})")
 RE_CLOCK = re.compile(r"(\d{1,2})\s*[:：]\s*(\d{2})")
 
 
@@ -54,6 +56,12 @@ def parse_date(text: str) -> Optional[tuple[int, int]]:
     s = (text or "").strip()
     if not s:
         return None
+    # 带年份的完整日期优先，避免 "2026/11/12" 被截成 "26/11"
+    m = RE_D_FULL.search(s)
+    if m:
+        mo, d = int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return (mo, d)
     for rx in (RE_D_CN, RE_D_NUM):
         m = rx.search(s)
         if m:
@@ -64,6 +72,14 @@ def parse_date(text: str) -> Optional[tuple[int, int]]:
     m = re.fullmatch(r"(\d{1,2})\s*日", s)
     if m:
         return (0, int(m.group(1)))  # 0 表示月份待补
+    # Excel 日期序列号：日期格在网页端偶尔以数字返回（如 46331 = 2026-11-05）。
+    # 不处理就会变成"无日期"，整条被排到最后并标成时间待定。
+    m = re.fullmatch(r"(\d{5})(?:\.0+)?", s)
+    if m:
+        n = int(m.group(1))
+        if 30000 <= n <= 80000:      # 1982 ~ 2119 年，覆盖合理区间
+            d = dt.date(1899, 12, 30) + dt.timedelta(days=n)
+            return (d.month, d.day)
     return None
 
 
@@ -202,6 +218,10 @@ def read_doc(file_id: str, year: int, sum_name: str = "汇总",
             d = parse_date(cell(C_DATE))
             t = norm_time(cell(C_TIME))
             tbd = cell(C_TBD) in ("是", "Y", "y", "√", "待定")
+            # 同事常把"待定"直接写在时间列里而忘了勾选待定列，
+            # 这种情况同样按待定处理，否则会被体检拦下来要求返工。
+            if not tbd and "待定" in (cell(C_TIME) or ""):
+                tbd = True
             if d is None:
                 day_txt, tbd = "时间待定", True
             else:

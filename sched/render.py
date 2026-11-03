@@ -17,14 +17,14 @@ DOUBLE = Side(style="double", color="FF000000")
 NO_SIDE = Side(style=None)
 
 BODY_ALIGN = {
-    1: ("center", False),   # A 序号
-    2: ("center", False),   # B ●
-    3: ("left", True),      # C 事项
-    4: ("center", True),    # D 时间
-    5: ("center", True),    # E 地点
-    6: ("left", True),      # F 参会人员
-    7: ("left", True),      # G 材料准备
-    8: ("center", True),    # H 备注
+    1: ("center", False, 0),   # A 序号
+    2: ("center", False, 0),   # B ●
+    3: ("left", True, 0),      # C 事项
+    4: ("center", True, 0),    # D 时间
+    5: ("center", True, 0),    # E 地点
+    6: ("left", True, 1),      # F 参会人员：左缩进 1 字符，不顶格（对齐原模板）
+    7: ("left", True, 0),      # G 材料准备
+    8: ("center", True, 0),    # H 备注
 }
 CN_PER_LINE = 2.0  # 一个汉字约等于 2 个宽度单位
 
@@ -125,9 +125,10 @@ def build(items: list, note: str, meta: dict, mode: str, cfg: dict) -> Workbook:
                 if ci == 5 and ("待定" in str(val or "")):
                     fnt_color = colors["text_red"]
                 c.font = Font(name="宋体", size=size, bold=True, color=fnt_color)
-                h_align, wrap = BODY_ALIGN[ci]
+                h_align, wrap, ind = BODY_ALIGN[ci]
                 c.alignment = Alignment(horizontal=h_align, vertical="center",
-                                        wrap_text=(wrap or None))
+                                        wrap_text=(wrap or None),
+                                        indent=float(ind or 0))
                 # 边框：B|C 之间不画竖线；每行细线，换日首行上下双线
                 left = NO_SIDE if ci == 3 else THIN
                 right = NO_SIDE if ci == 2 else THIN

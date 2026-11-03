@@ -9,10 +9,10 @@
     "backup_dir": "backups"
   },
   "colors": {
-    "header_bg": "243A66",
+    "header_bg": "294A93",
     "header_fg": "FFFFFF",
     "row_tbd": "FCF1CC",
-    "row_new": "DCE6F1",
+    "row_new": "D9E1F4",
     "text_red": "FF0000"
   },
   "layout": {
@@ -45,7 +45,7 @@
     "file_id": "",
     "sum_sheet": "汇总",
     "title": "南京分行班子成员日程表",
-    "note": "  说明：待定日程以“黄色”标注，时间地点以最终通知为准；本表每日更新，覆盖旧日程；每日更新日程用浅蓝色标记。"
+    "note": "  说明：待定日程以“黄色”标注，时间地点以最终通知为准；本表每日更新，覆盖旧日程；当日更新的日程用浅蓝色标记。"
   },
   "protect": {
     "enabled": true,
