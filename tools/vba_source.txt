@@ -1,0 +1,50 @@
+Option Explicit
+
+' ============================================================
+'  南京分行班子成员日程表 · 生成器入口
+'  BuildAll    生成三份表（登记表 / 打印版 / 李行长版）
+'  CheckOnly   只体检，不生成文件
+'  OpenOutput  打开输出目录
+' ============================================================
+
+Private Function ScriptDir() As String
+    ScriptDir = "D:\workbuddy\日常工作\日程表项目"
+End Function
+
+Public Sub BuildAll()
+    RunCmd ""
+End Sub
+
+Public Sub CheckOnly()
+    RunCmd "--check"
+End Sub
+
+Public Sub OpenOutput()
+    On Error Resume Next
+    Shell "explorer.exe """ & ScriptDir() & "\output""", vbNormalFocus
+End Sub
+
+Private Sub RunCmd(ByVal extra As String)
+    Dim cmd As String
+
+    If Dir(ScriptDir() & "\build.py") = "" Then
+        MsgBox "找不到生成器：" & vbCrLf & ScriptDir() & "\build.py" & vbCrLf & vbCrLf _
+             & "请确认项目文件夹没被移动。", vbExclamation, "日程表生成器"
+        Exit Sub
+    End If
+
+    Application.StatusBar = "正在生成，请稍候……"
+
+    cmd = "cmd /c cd /d """ & ScriptDir() & """ && python build.py " _
+        & extra & " & echo. & pause"
+
+    On Error GoTo eh
+    CreateObject("WScript.Shell").Run cmd, 1, True
+    Application.StatusBar = False
+    Exit Sub
+
+eh:
+    Application.StatusBar = False
+    MsgBox "调用失败：" & Err.Description & vbCrLf & vbCrLf _
+         & "请确认本机已装 Python，且在系统 PATH 中。", vbExclamation, "日程表生成器"
+End Sub

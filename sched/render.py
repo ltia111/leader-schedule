@@ -1,0 +1,175 @@
+# -*- coding: utf-8 -*-
+"""出表引擎：把 Item 列表渲染成三份 xlsx（登记表 / 打印版 / 李行长版）。"""
+from __future__ import annotations
+
+import math
+from typing import Optional
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.properties import PageSetupProperties
+
+from .core import Item, group_by_day, week_label
+
+THIN = Side(style="thin", color="FF000000")
+DOUBLE = Side(style="double", color="FF000000")
+NO_SIDE = Side(style=None)
+
+BODY_ALIGN = {
+    1: ("center", False),   # A 序号
+    2: ("center", False),   # B ●
+    3: ("left", True),      # C 事项
+    4: ("center", True),    # D 时间
+    5: ("center", True),    # E 地点
+    6: ("left", True),      # F 参会人员
+    7: ("left", True),      # G 材料准备
+    8: ("center", True),    # H 备注
+}
+CN_PER_LINE = 2.0  # 一个汉字约等于 2 个宽度单位
+
+
+def _est_lines(text: str, width: float) -> int:
+    if not text:
+        return 1
+    cap = max(4.0, width / CN_PER_LINE)
+    total = 0
+    for seg in str(text).split("\n"):
+        # 全角字符按 1 个汉字宽度，半角按 0.5
+        units = sum(1.0 if ord(ch) > 127 else 0.5 for ch in seg)
+        total += max(1, math.ceil(units / cap)) if seg else 1
+    return max(1, total)
+
+
+def _row_height(it: Item, cfg: dict) -> float:
+    if it.src_height:
+        return it.src_height
+    widths = cfg["layout"]["columns"]
+    lines = max(
+        _est_lines(it.text, widths["C"]),
+        _est_lines(it.time_raw, widths["D"]),
+        _est_lines(it.place, widths["E"]),
+        _est_lines(it.people, widths["F"]),
+        _est_lines(it.material, widths["G"]),
+        _est_lines(it.remark, widths["H"]),
+    )
+    return max(cfg["layout"]["height_new_row"], lines * 16 + 6)
+
+
+def build(items: list, note: str, meta: dict, mode: str, cfg: dict) -> Workbook:
+    """mode: 登记表 / 打印版 / 领导版（最后一份叫什么由 outputs.leader_label 决定）"""
+    colors = cfg["colors"]
+    layout = cfg["layout"]
+    leader_mode = cfg.get("outputs", {}).get("leader_label", "领导版")
+    year = cfg.get("year") or None
+
+    rows = [it for it in items if it.li] if mode == leader_mode else list(items)
+    groups = group_by_day(rows)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "日程表"
+
+    # ---- 列宽 ----
+    for col, w in layout["columns"].items():
+        ws.column_dimensions[col].width = w
+    for i in range(9, 27):
+        ws.column_dimensions[get_column_letter(i)].width = 9.0
+
+    # ---- 标题 ----
+    ws.merge_cells("A1:H1")
+    c = ws.cell(1, 1, meta.get("title") or cfg.get("doc", {}).get("title")
+                or "班子成员日程表")
+    c.font = Font(name="黑体", size=20, bold=True)
+    c.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = layout["height_title"]
+
+    subtitle = meta.get("subtitle") or week_label(items, year)
+    ws.merge_cells("A2:H2")
+    c = ws.cell(2, 1, subtitle)
+    c.font = Font(name="黑体", size=16, bold=True)
+    c.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[2].height = layout["height_subtitle"]
+
+    # ---- 表头 ----
+    headers = ["序号", "事项", "", "时间", "地点", "参会人员", "材料准备", "备注"]
+    hfill = PatternFill("solid", fgColor=colors["header_bg"])
+    hfont = Font(name="宋体", size=11, bold=True, color=colors["header_fg"])
+    for i, h in enumerate(headers, 1):
+        c = ws.cell(3, i, h if h else None)
+        c.fill = hfill
+        c.font = hfont
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=(i == 7))
+        c.border = Border(top=THIN, bottom=THIN, left=THIN, right=THIN)
+    ws.merge_cells("B3:C3")
+    ws.row_dimensions[3].height = layout["height_header"]
+
+    # ---- 表体 ----
+    r = 4
+    seq_no = 0
+    body_first = True
+    fill_tbd = PatternFill("solid", fgColor=colors["row_tbd"])
+    fill_new = PatternFill("solid", fgColor=colors["row_new"])
+
+    for _, group in groups:
+        is_first_of_day = True
+        for it in group:
+            seq_no += 1
+            show_seq = seq_no          # 排序后按位置重排，永远 1..N
+            values = [show_seq, "●" if it.li else None, it.text, it.time_raw,
+                      it.place, it.people, it.material, it.remark]
+            for ci, val in enumerate(values, 1):
+                c = ws.cell(r, ci, val)
+                size = 8 if ci == 2 else 10
+                fnt_color = None
+                if ci == 5 and ("待定" in str(val or "")):
+                    fnt_color = colors["text_red"]
+                c.font = Font(name="宋体", size=size, bold=True, color=fnt_color)
+                h_align, wrap = BODY_ALIGN[ci]
+                c.alignment = Alignment(horizontal=h_align, vertical="center",
+                                        wrap_text=(wrap or None))
+                # 边框：B|C 之间不画竖线；每行细线，换日首行上下双线
+                left = NO_SIDE if ci == 3 else THIN
+                right = NO_SIDE if ci == 2 else THIN
+                need_double = (is_first_of_day and it.info.day is not None
+                               and not body_first)
+                topside = DOUBLE if need_double else THIN
+                c.border = Border(top=topside, bottom=THIN, left=left, right=right)
+                if it.status == "tbd":
+                    c.fill = fill_tbd
+                elif it.status == "new":
+                    c.fill = fill_new
+            ws.row_dimensions[r].height = _row_height(it, cfg)
+            is_first_of_day = False
+            body_first = False
+            r += 1
+
+    # ---- 说明行 ----
+    note_row = r
+    ws.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=8)
+    c = ws.cell(note_row, 1, note)
+    c.font = Font(name="宋体", size=11, bold=True)
+    c.alignment = Alignment(horizontal="left", vertical="center")
+    c.border = Border()
+    ws.row_dimensions[note_row].height = layout["height_note"]
+
+    # ---- 页面设置 ----
+    # page 里没配这个 mode 时，沿用打印版的页面设置，不至于改个名字就崩
+    page = (cfg["page"].get(mode) or cfg["page"].get("打印版")
+            or {"orientation": "portrait", "fit": True,
+                "margin": [0.3542, 0.3542, 0.3222, 0.1375]})
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = page["orientation"]
+    if page["fit"]:
+        ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+        ws.page_setup.fitToWidth = 1
+        ws.page_setup.fitToHeight = 1
+    l, rr, t, b = page["margin"]
+    ws.page_margins.left, ws.page_margins.right = l, rr
+    ws.page_margins.top, ws.page_margins.bottom = t, b
+    ws.page_margins.header = 0.3146
+    ws.page_margins.footer = 0.3146
+    ws.print_options.horizontalCentered = True
+    ws.print_title_rows = "3:3"
+    ws.freeze_panes = "A4"
+    return wb

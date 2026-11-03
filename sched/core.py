@@ -1,0 +1,397 @@
+# -*- coding: utf-8 -*-
+"""日程表核心模型：读取、时间解析、排序、着色判定、自检。"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Optional
+
+WEEK_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+
+# ---------- 颜色解析（openpyxl 的 theme+tint 转 RGB） ----------
+_THEME_FALLBACK = {
+    0: "FFFFFF", 1: "000000", 2: "E7E6E6", 3: "44546A",
+    4: "4874CB", 5: "ED7D31", 6: "ED7D31", 7: "70AD47",
+    8: "0563C1", 9: "954F72",
+}
+
+
+def _hex_to_rgb(h: str) -> tuple:
+    h = h.lstrip("#")[-6:]
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _rgb_to_hex(t) -> str:
+    return "%02X%02X%02X" % t
+
+
+def _apply_tint(rgb: tuple, tint: float) -> tuple:
+    """按 Excel 规则对 RGB 施加 tint（在 HSL 亮度通道上）。"""
+    r, g, b = [v / 255.0 for v in rgb]
+    mx, mn = max(r, g, b), min(r, g, b)
+    lum = (mx + mn) / 2
+    if mx == mn:
+        h = s = 0.0
+    else:
+        d = mx - mn
+        s = d / (2 - mx - mn) if lum > 0.5 else d / (mx + mn)
+        if mx == r:
+            h = ((g - b) / d) % 6
+        elif mx == g:
+            h = (b - r) / d + 2
+        else:
+            h = (r - g) / d + 4
+        h /= 6
+    lum = lum * (1 + tint) if tint < 0 else lum + (1 - lum) * tint
+    lum = min(1.0, max(0.0, lum))
+    if s == 0:
+        r = g = b = lum
+    else:
+        q = lum * (1 + s) if lum < 0.5 else lum + s - lum * s
+        p = 2 * lum - q
+
+        def hue(t):
+            t = t % 1
+            if t < 1 / 6:
+                return p + (q - p) * 6 * t
+            if t < 1 / 2:
+                return q
+            if t < 2 / 3:
+                return p + (q - p) * (2 / 3 - t) * 6
+            return p
+
+        r, g, b = hue(h + 1 / 3), hue(h), hue(h - 1 / 3)
+    return tuple(int(round(v * 255)) for v in (r, g, b))
+
+
+def cell_fill_rgb(cell, theme_map=None) -> Optional[str]:
+    """返回单元格填充色的 RRGGBB；无填充返回 None。"""
+    fill = cell.fill
+    if fill is None or fill.patternType != "solid":
+        return None
+    c = fill.fgColor
+    try:
+        if c.type == "rgb" and c.rgb and c.rgb != "00000000":
+            return c.rgb[-6:].upper()
+        if c.type == "theme":
+            base = (theme_map or _THEME_FALLBACK).get(c.theme, "FFFFFF")
+            return _rgb_to_hex(_apply_tint(_hex_to_rgb(base), c.tint or 0.0))
+        if c.type == "indexed":
+            idx = {64: None, 5: "FFFF00", 44: "FFC000"}.get(c.indexed)
+            return idx
+    except Exception:
+        return None
+    return None
+
+
+def classify_fill(rgb: Optional[str]) -> Optional[str]:
+    """把填充色归类为 tbd(黄) / new(蓝) / None。"""
+    if not rgb:
+        return None
+    r, g, b = _hex_to_rgb(rgb)
+    if b > r + 12 and b > g + 12 and b > 150:      # 偏蓝
+        return "new"
+    if r > 190 and g > 180 and b < r - 25 and b < 225:  # 偏黄
+        return "tbd"
+    return None
+
+
+# ---------- 时间解析 ----------
+RE_DATE = re.compile(r"(\d{1,2})\s*月\s*(\d{1,2})\s*日")
+RE_CLOCK = re.compile(r"(\d{1,2})\s*[:：]\s*(\d{2})")
+
+
+@dataclass
+class TimeInfo:
+    day: Optional[tuple] = None          # (month, day)
+    day2: Optional[tuple] = None         # 跨天事项的结束日
+    minutes: int = 999999                # 当日排序权重（分钟）
+    kind: str = "unknown"                # allday/morning/afternoon/evening/clock/none
+    tbd: bool = False                    # 时间待定
+
+
+def parse_time(text: str, cfg_sort: dict) -> TimeInfo:
+    """从"时间"列文本解析出日期与当日排序权重。"""
+    info = TimeInfo()
+    if not text:
+        info.tbd = True
+        return info
+    s = str(text).replace("\r", "")
+    dates = RE_DATE.findall(s)
+    if dates:
+        info.day = (int(dates[0][0]), int(dates[0][1]))
+        if len(dates) > 1:
+            info.day2 = (int(dates[1][0]), int(dates[1][1]))
+    clocks = RE_CLOCK.findall(s)
+    has_clock = bool(clocks)
+    clock_min = None
+    if has_clock:
+        hh, mm = int(clocks[0][0]), int(clocks[0][1])
+        if 0 <= hh < 24 and 0 <= mm < 60:
+            clock_min = hh * 60 + mm
+
+    if "全天" in s:
+        info.kind, info.minutes = "allday", cfg_sort["allday"]
+    elif clock_min is not None:
+        info.kind, info.minutes = "clock", clock_min
+    elif "上午" in s:
+        info.kind, info.minutes = "morning", cfg_sort["morning"]
+    elif "下午" in s:
+        info.kind, info.minutes = "afternoon", cfg_sort["afternoon"]
+    elif "晚" in s:
+        info.kind, info.minutes = "evening", cfg_sort["evening"]
+
+    if info.day is None:
+        info.minutes = cfg_sort["no_date"]
+    if "时间待定" in s and not has_clock:
+        info.tbd = True
+    if info.day is None:
+        info.tbd = True
+    return info
+
+
+# ---------- 数据模型 ----------
+@dataclass
+class Item:
+    seq: int
+    li: bool                      # ● 李行长参加
+    text: str                     # 事项
+    time_raw: str
+    place: str
+    people: str
+    material: str
+    remark: str
+    status: str = "normal"        # normal / tbd / new
+    src_row: Optional[int] = None
+    src_height: Optional[float] = None
+    info: TimeInfo = field(default_factory=TimeInfo)
+    issues: list = field(default_factory=list)
+
+    @property
+    def sort_key(self):
+        d = self.info.day or (99, 99)
+        return (d[0], d[1], self.info.minutes, self.seq)
+
+
+def group_by_day(items: list) -> list:
+    """按日期分组，返回 [(day, [items]), ...]；无日期的归到 None 组，排最后。"""
+    buckets, order = {}, []
+    for it in items:
+        key = it.info.day
+        if key not in buckets:
+            buckets[key] = []
+            order.append(key)
+        buckets[key].append(it)
+    # 有日期的按日期排序，None 组永远最后
+    dated = sorted([k for k in order if k is not None])
+    keys = dated + ([None] if None in buckets else [])
+    return [(k, sorted(buckets[k], key=lambda x: x.sort_key)) for k in keys]
+
+
+def sort_items(items: list) -> list:
+    return [it for _, group in group_by_day(items) for it in group]
+
+
+# ---------- 读取 ----------
+HEADER_ROW = 3
+BODY_FIRST = 4
+
+# 列位置：A序号 B● C事项 D时间 E地点 F参会 G材料 H备注
+COL_SEQ, COL_LI, COL_TEXT, COL_TIME, COL_PLACE, COL_PEOPLE, COL_MATERIAL, COL_REMARK = range(1, 9)
+
+
+def read_items(ws, cfg: dict):
+    """从工作表读取全部事项。返回 (items, note_text, meta)。"""
+    items, note = [], ""
+    max_row = ws.max_row
+    for r in range(BODY_FIRST, max_row + 1):
+        seq_v = ws.cell(r, COL_SEQ).value
+        text_v = ws.cell(r, COL_TEXT).value
+        # 说明行：A 列是文字而不是数字
+        if isinstance(seq_v, str) and ("说明" in seq_v or "备注" in seq_v):
+            note = seq_v
+            break
+        if all(ws.cell(r, c).value in (None, "") for c in range(1, 9)):
+            continue
+        if text_v in (None, "") and seq_v in (None, ""):
+            continue
+        # 判断黄色/蓝色：取整行第一个有填充的单元格
+        status = "normal"
+        for c in range(1, 9):
+            cls = classify_fill(cell_fill_rgb(ws.cell(r, c)))
+            if cls == "tbd":
+                status = "tbd"
+                break
+            if cls == "new" and status == "normal":
+                status = "new"
+        li_raw = ws.cell(r, COL_LI).value
+        it = Item(
+            seq=int(seq_v) if isinstance(seq_v, (int, float)) else (len(items) + 1),
+            li=bool(li_raw) and "●" in str(li_raw),
+            text=str(text_v or "").strip(),
+            time_raw=str(ws.cell(r, COL_TIME).value or "").strip(),
+            place=str(ws.cell(r, COL_PLACE).value or "").strip(),
+            people=str(ws.cell(r, COL_PEOPLE).value or "").strip(),
+            material=str(ws.cell(r, COL_MATERIAL).value or "").strip(),
+            remark=str(ws.cell(r, COL_REMARK).value or ""),
+            status=status,
+            src_row=r,
+            src_height=ws.row_dimensions[r].height,
+        )
+        it.info = parse_time(it.time_raw, cfg["sort"])
+        items.append(it)
+
+    # 标题与副标题
+    title = str(ws.cell(1, 1).value or "").strip()
+    subtitle = str(ws.cell(2, 1).value or "").strip()
+    return items, note, {"title": title, "subtitle": subtitle}
+
+
+def _y(year: Optional[int] = None) -> int:
+    """年份兜底：调用方没指定就用当前年，避免跨年后表还是旧的。"""
+    return int(year) if year else date.today().year
+
+
+# ---------- 自检 ----------
+def validate(items: list, note: str, year: Optional[int] = None) -> list:
+    """返回问题清单；空列表表示通过。"""
+    problems = []
+    if not items:
+        problems.append("表体没有任何事项")
+        return problems
+
+    for it in items:
+        if not it.text:
+            problems.append(f"第 {it.src_row} 行缺事项名称")
+        if not it.time_raw:
+            problems.append(f"第 {it.src_row} 行「{it.text}」缺时间")
+        if it.info.tbd and it.status != "tbd":
+            problems.append(f"第 {it.src_row} 行「{it.text}」时间待定但没标黄")
+        if it.status == "tbd" and not it.info.tbd and it.info.kind == "clock":
+            problems.append(
+                f"第 {it.src_row} 行「{it.text}」标了黄底但时间是具体时刻"
+                f"（{it.time_raw.splitlines()[0][:18]}），"
+                f"如果是复制上一行带来的底色，请清除——否则会被当成待定事项")
+        if it.info.day is None and it.status != "tbd":
+            problems.append(f"第 {it.src_row} 行「{it.text}」解析不出日期，已当作待定排到最后")
+        if it.info.day is not None and it.info.kind == "unknown" and not it.info.tbd:
+            problems.append(f"第 {it.src_row} 行「{it.text}」只写了日期没写时段，会排在当天最后")
+
+    # 日期必须落在同一周内且连续可识别
+    y = _y(year)
+    days = sorted({it.info.day for it in items if it.info.day})
+    if days:
+        span = (date(y, days[-1][0], days[-1][1]) - date(y, days[0][0], days[0][1])).days
+        if span > 6:
+            problems.append(f"事项跨越 {span + 1} 天，超出一周范围，请确认是否含下周事项")
+    return problems
+
+
+def check_li(items: list, lis: list, label: str = "") -> list:
+    """领导版自检：条数与 ● 数一致（序号在渲染时按位置重排 1..N）。"""
+    tag = f"{label}版" if label else "领导版"
+    problems = []
+    marked = [it for it in items if it.li]
+    if len(marked) != len(lis):
+        problems.append(f"{tag}条数 {len(lis)} 与登记表 ● 数 {len(marked)} 不一致")
+    if not lis:
+        problems.append(f"登记表里没有任何 ● 标记，{tag}将是空表")
+    return problems
+
+
+def week_span(items: list, year: Optional[int] = None):
+    """返回本周的周一和周日 (月, 日)。
+
+    以最早事项所在周的周一、最晚事项所在周的周日为准，所以一周之内
+    无论增删事项，范围都固定不变——标题和文件名不会天天跟着变。
+    """
+    days = sorted({it.info.day for it in items if it.info.day})
+    if not days:
+        return None
+    y = _y(year)
+    first = date(y, days[0][0], days[0][1])
+    last = date(y, days[-1][0], days[-1][1])
+    mon = first - timedelta(days=first.weekday())
+    sun = last + timedelta(days=6 - last.weekday())
+    return (mon.month, mon.day), (sun.month, sun.day)
+
+
+def week_label(items: list, year: Optional[int] = None) -> str:
+    """生成 (11.2-11.8) 形式的副标题，固定为周一至周日。"""
+    span = week_span(items, year)
+    if not span:
+        return ""
+    a, b = span
+    return f"（{a[0]}.{a[1]}-{b[0]}.{b[1]}）"
+
+
+# ---------- 参会人员排版 ----------
+# 原表规律：第一行行领导，第二行起是部门/其他人。
+# 填报人常写成「李书记 机构部」挤在一行，这里统一拆成两行。
+LEADER_WORDS = ("班子全体成员", "班子成员", "行领导班子", "班子全体")
+LEADER_NOT = {"分管行长", "各分管行长", "机构分管行长", "零售分管行长"}
+
+
+def is_leader(seg: str, extra=()) -> bool:
+    """判断一个片段是不是行领导。"""
+    s = (seg or "").strip()
+    if not s:
+        return False
+    for k in LEADER_WORDS:
+        if k in s:
+            return True
+    for k in extra or ():
+        if k and k in s:
+            return True
+    if s in LEADER_NOT:
+        return False
+    # 姓+职务：李书记 / 秦行长 / 李副行长 / 张纪委书记
+    for suf in ("书记", "行长"):
+        if s.endswith(suf) and 2 <= len(s) <= 6:
+            return True
+    return False
+
+
+def format_people(text, extra_leaders=()) -> str:
+    """把参会人员整理成「第一行领导、其余部门各占一行」。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return raw
+    blocks = [b for b in re.split(r"[\n\r\t\u3000 ]+", raw) if b.strip()]
+    leaders, others = [], []
+    for b in blocks:
+        segs = [x for x in re.split(r"[、，,；;／/]+", b) if x.strip()]
+        lead = [x for x in segs if is_leader(x, extra_leaders)]
+        rest = [x for x in segs if not is_leader(x, extra_leaders)]
+        if not lead:
+            others.append(b)          # 整块没有领导：原样保留，不重新拼接
+        elif not rest:
+            leaders.extend(lead)      # 整块都是领导
+        else:
+            leaders.extend(lead)      # 混合块才拆开
+            others.append("、".join(rest))
+    out = []
+    if leaders:
+        merged = []
+        for x in leaders:
+            if x not in merged:
+                merged.append(x)
+        out.append("、".join(merged))
+    out.extend(others)
+    return "\n".join(out)
+
+
+def week_dates(items: list, year: Optional[int] = None) -> list:
+    """返回本周七个日期（补齐缺失的日子）。"""
+    days = sorted({it.info.day for it in items if it.info.day})
+    if not days:
+        return []
+    y = _y(year)
+    start = date(y, days[0][0], days[0][1])
+    end = date(y, days[-1][0], days[-1][1])
+    out, cur = [], start
+    while cur <= end:
+        out.append((cur.month, cur.day, WEEK_CN[cur.weekday()]))
+        cur += timedelta(days=1)
+    return out

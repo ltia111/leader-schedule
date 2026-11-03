@@ -1,0 +1,18 @@
+# 统一换行符，避免 Windows/Linux 混用时整库显示为"全部改动"
+* text=auto eol=lf
+
+# Windows 批处理必须是 CRLF，脚本同理
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制文件不做换行转换
+*.xlsx binary
+*.xlsm binary
+*.xls binary
+*.png binary
+*.jpg binary
+*.ico binary
+
+# 文档不需要 diff 统计
+*.md linguist-documentation
