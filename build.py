@@ -33,9 +33,29 @@ ROOT = Path(__file__).resolve().parent
 
 
 def modes_of(cfg: dict) -> list:
-    """三份输出的 (内部标识, 文件名后缀)。第三份的叫法可配，默认「领导版」。"""
+    """三份输出的 (渲染模式, 默认后缀, 命名键)。第三份的叫法可配，默认「领导版」。"""
     leader = cfg.get("outputs", {}).get("leader_label", "领导版")
-    return [("登记表", "-登记表"), ("打印版", "-打印版"), (leader, f"-{leader}")]
+    return [("登记表", "-登记表", "登记表"),
+            ("打印版", "-打印版", "打印版"),
+            (leader, f"-{leader}", "leader")]
+
+
+def file_name(key: str, suffix: str, cfg: dict, title: str, day: date, tag: str) -> str:
+    """按 outputs.name_patterns 生成文件名。
+
+    模板里可用 {title} {date} {tag}：
+        "{title}（{date}）"        -> 南京分行班子成员日程表（20261103）.xlsx
+        "{title}（{date}） - B"    -> 南京分行班子成员日程表（20261103） - B.xlsx
+    没配模板时退回老规则「表名（周区间）+后缀」。
+    """
+    pats = (cfg.get("outputs") or {}).get("name_patterns") or {}
+    pat = pats.get(key)
+    if pat:
+        try:
+            return pat.format(title=title, date=f"{day:%Y%m%d}", tag=tag) + ".xlsx"
+        except (KeyError, IndexError, ValueError):
+            pass
+    return f"{title}（{tag}）{suffix}.xlsx"
 
 
 def _deep_update(base: dict, extra: dict) -> dict:
@@ -399,9 +419,9 @@ def main() -> int:
 
     produced = []
     locked = []
-    for mode, suffix in modes_of(cfg):
+    for mode, suffix, key in modes_of(cfg):
         wb_out = build(main_items, note, meta, mode, cfg, extra=extra)
-        name = f"{default_title}（{tag}）{suffix}.xlsx"
+        name = file_name(key, suffix, cfg, default_title, today, tag)
         path = out_dir / name
         try:
             wb_out.save(path)

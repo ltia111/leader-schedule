@@ -345,6 +345,27 @@ python tools/setup_paths.py      # 或双击「设置保存路径.bat」
 | 键 | 说明 |
 |---|---|
 | `leader_label` | 第三份表的叫法，默认 `领导版`。会体现在**文件名**和**自检提示**里 |
+| `name_patterns` | 三份表的文件名模板，不填就用默认的「表名（周区间）-后缀」 |
+
+`name_patterns` 可以按自己的命名习惯定制，模板里能用 `{title}`（表名）、`{date}`（当天日期）、`{tag}`（周区间）：
+
+```json
+"name_patterns": {
+  "登记表": "{title}（{date}）",
+  "打印版": "{title}（{date}） - B",
+  "leader": "{title}（{date}） - 李"
+}
+```
+
+会输出：
+
+```
+南京分行班子成员日程表（20261103）.xlsx
+南京分行班子成员日程表（20261103） - B.xlsx
+南京分行班子成员日程表（20261103） - 李.xlsx
+```
+
+第三份的键固定写 `leader`，不管 `leader_label` 叫什么。这一项建议写进 `config.local.json`，因为它是个人习惯。
 
 ### `people`
 | 键 | 说明 |
