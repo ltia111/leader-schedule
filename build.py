@@ -534,7 +534,7 @@ def mail_and_notify(cfg: dict, args, produced: list, title: str, tag: str,
     n, nli = len(main_items), len(li_items)
     name_list = "\n".join(f"  - {p.name}" for p in att)
     body = (
-        f"本周{span}班子成员日程表已生成。\n\n"
+        f"班子成员日程表{span}已生成。\n\n"
         f"事项合计 {n} 项，其中{leader_label}参加 {nli} 项。\n\n"
         f"附件 {len(att)} 个：\n{name_list}\n\n"
         f"说明：待定日程以「黄色」标注，时间地点以最终通知为准；"
