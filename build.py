@@ -339,9 +339,12 @@ def main() -> int:
                 print(f"       源表里手工标蓝的 {manual} 条暂按原样保留")
         else:
             mark_mod = snap_cfg.get("mark_modified", True)
+            base_label = base.get("date", base_path.stem)
+            if base.get("_today_first"):
+                base_label += "（今日首次运行）"
             diff = compare(base["items"], main_items,
                            threshold=snap_cfg.get("similarity", 0.75),
-                           baseline_date=base.get("date", base_path.stem))
+                           baseline_date=base_label)
             apply_diff(main_items, diff, mark_modified=mark_mod)
             print()
             print(diff.report(main_items, mark_modified=mark_mod))

@@ -3,7 +3,19 @@
 
 规则：
     每次生成时把当前全部事项存成当天快照（当天最后一次运行覆盖 = 当天最终版）。
-    下次生成时，取"同一周、早于今天"的最近一份快照作基线，逐条比对：
+    同时，当天第一次运行会另存一份"当天起点"副本（{日期}__{周}__first.json），
+    之后当天内不再覆盖。
+
+    基线怎么取（按优先级）：
+        ① 有"同一周、早于今天"的快照  -> 用最近的那一份（当天最终版）
+        ② 没有更早的，但今天的"当天起点"在 -> 用它
+        ③ 都没有                        -> 没有基线，全部当基线，一条都不标蓝
+
+    ① 是常规情况：第二天跑，只标今天新变的，昨天下午改的不再泛蓝。
+    ② 是同日补录：今天上午跑过一次、下午同事又补了几条，再跑仍以"今天起点"为基线，
+       于是当天所有变化持续标蓝，且反复运行颜色不会来回闪。
+
+    比对规则：
         ① 同一天 + 事项文字完全相同        -> 不是新增
         ② 事项文字完全相同、日期变了        -> 改期，不是新增
         ③ 同一天 + 文字高度相似（默认≥75%） -> 文字调整，不是新增
@@ -240,10 +252,34 @@ def archive_dir(dir_path: Path, day: date, week: str = "") -> Path:
     return dir_path / stem_of(day, week)
 
 
+SEP_FIRST = "__first"   # "当天起点"副本后缀，不参与普通快照扫描
+
+
+def first_path(dir_path: Path, day: date, week: str = "") -> Path:
+    """当天"起点"快照路径：当天第一次运行时写一次，之后不再覆盖。
+
+    同一天内重复运行以它为基线——既不漏掉当天补录的内容，
+    也不会因为反复运行让颜色来回闪（第二次跑时基线还停在"今天刚开始的样子"）。
+    """
+    return dir_path / f"{stem_of(day, week)}{SEP_FIRST}.json"
+
+
+def _read_snap(path: Path) -> Optional[dict]:
+    """读一份快照；损坏或没有条目时返回 None。"""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if (not isinstance(data, dict) or not isinstance(data.get("items"), list)
+            or not data["items"]):
+        return None
+    return data
+
+
 def save_snapshot(dir_path: Path, day: date, week: str, src_name: str,
-                  items: list, report: str = "") -> Path:
+                  items: list, report: str = "",
+                  keep_first: bool = True) -> Path:
     dir_path.mkdir(parents=True, exist_ok=True)
-    path = dir_path / f"{stem_of(day, week)}.json"
     payload = {
         "date": day.isoformat(),
         "week": week,
@@ -251,6 +287,15 @@ def save_snapshot(dir_path: Path, day: date, week: str, src_name: str,
         "count": len(items),
         "items": [to_rec(it) for it in items],
     }
+
+    # 当天第一次运行：先把"今天开始时的样子"留一份，之后当天不再覆盖
+    if keep_first:
+        fp = first_path(dir_path, day, week)
+        if not fp.exists():
+            with open(fp, "w", encoding="utf-8") as f:
+                json.dump(dict(payload, role="first"), f, ensure_ascii=False, indent=1)
+
+    path = dir_path / f"{stem_of(day, week)}.json"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=1)
 
@@ -265,21 +310,21 @@ def load_all(dir_path: Path) -> list:
     """返回 [(日期, 数据, 路径)]，按日期升序；坏文件跳过。
 
     兼容两种文件名：老格式 2026-11-03.json、新格式 2026-11-03__20261102-20261108.json。
-    取日期只看 SEP 之前那半截。
+    取日期只看 SEP 之前那半截。"当天起点"副本（__first）不在此列，由
+    latest_baseline 单独取，否则同一天会冒出两条、选谁是随机的。
     """
     out = []
     if not dir_path.is_dir():
         return out
     for f in sorted(dir_path.glob("*.json")):
+        if f.stem.endswith(SEP_FIRST):
+            continue
         try:
             d = date.fromisoformat(f.stem.split(SEP)[0])
         except ValueError:
             continue
-        try:
-            data = json.loads(f.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if not isinstance(data.get("items"), list) or not data["items"]:
+        data = _read_snap(f)
+        if data is None:
             continue
         out.append((d, data, f))
     return out
@@ -287,25 +332,40 @@ def load_all(dir_path: Path) -> list:
 
 def latest_baseline(dir_path: Path, today: date, week: str,
                     force: Optional[str] = None) -> tuple:
-    """取基线快照。force 为指定日期（YYYY-MM-DD）时直接取那一天。"""
-    snaps = load_all(dir_path)
-    if not snaps:
-        return None, None
+    """取基线快照。
 
+    优先"同一周、早于今天"的最近一份；没有的话退到今天的"起点"副本。
+    force 指定日期时按那天取，若指定的正是今天则同样优先用"起点"，
+    保证手动指定当天和默认行为看到的是同一件事。
+    """
     if force:
         try:
             want = date.fromisoformat(force)
         except ValueError:
             return None, None
-        hits = [x for x in snaps if x[0] == want]
+        if want == today:
+            fp = first_path(dir_path, today, week)
+            data = _read_snap(fp)
+            if data is not None:
+                data["_today_first"] = True
+                return data, fp
+        hits = [x for x in load_all(dir_path) if x[0] == want]
         # 同一天可能有多周的快照，优先取同一周的那份
         hits.sort(key=lambda x: x[1].get("week") != week)
         if hits:
             return hits[0][1], hits[0][2]
         return None, None
 
-    cands = [x for x in snaps if x[0] < today and x[1].get("week") == week]
-    if not cands:
-        return None, None
-    sd, data, f = max(cands, key=lambda x: x[0])
-    return data, f
+    cands = [x for x in load_all(dir_path)
+             if x[0] < today and x[1].get("week") == week]
+    if cands:
+        sd, data, f = max(cands, key=lambda x: x[0])
+        return data, f
+
+    # 没有更早的基线：看今天有没有"起点"副本（当天第二次及以后的运行）
+    fp = first_path(dir_path, today, week)
+    data = _read_snap(fp)
+    if data is not None:
+        data["_today_first"] = True
+        return data, fp
+    return None, None
