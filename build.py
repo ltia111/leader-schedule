@@ -477,6 +477,8 @@ def main() -> int:
         if ar["dir"]:
             print(f"\n归档：{ar['dir']}")
             print(f"  {len(ar['copied'])} 个文件已存入这一周的文件夹")
+            for old, new in ar.get("renamed") or []:
+                print(f"    改名：{old} -> {new}")
             if ar["skipped"]:
                 print("  [提醒] 未归档：" + "、".join(ar["skipped"]))
         else:
