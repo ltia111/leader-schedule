@@ -8,6 +8,13 @@ data/
 templates/
 .archive/
 
+# 换机器迁移时产出的打包目录与清单（内含整份源表，体积大且属于一次性产物）
+external/
+manifest.json
+
+# 工作记忆目录
+.workbuddy/
+
 # ---------- Python ----------
 __pycache__/
 *.py[cod]

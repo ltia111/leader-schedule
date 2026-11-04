@@ -208,9 +208,13 @@ def main() -> int:
                 print("  跳过（之后可跑「设置保存路径.bat」重设）")
                 continue
             new_p = Path(new)
-            if str(new_p).replace("\\", "/") == orig.replace("\\", "/"):
+            same = str(new_p).replace("\\", "/").rstrip("/") == orig.replace("\\", "/").rstrip("/")
+            # 路径相同但目标目录已经不在了，仍然要从包里重建，不能只看字符串就跳过
+            if same and new_p.exists():
                 print(f"  与原来一致，无需复制（{new_p}）")
             else:
+                if same:
+                    print(f"  路径一致但目录不存在，按包内数据重建：{new_p}")
                 n, skip = copy_tree(packed, new_p, dry)
                 print(f"  {'将' if dry else '已'}复制 {n} 个文件到 {new_p}" + (f"，跳过 {skip} 个同名较新的" if skip else ""))
             k = rewrite_config(orig, str(new_p).replace("\\", "/"), dry)
