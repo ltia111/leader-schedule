@@ -387,7 +387,7 @@ def main() -> int:
         # 双源时云文档只承担"下周预告"，不该催本周的填报人
         audit_problems = [] if use_local else merge.audit(
             main_items, [s["sheet"] for s in stats if s.get("valid")],
-            optional=optional_people)
+            optional=optional_people, next_items=next_items)
         if audit_problems:
             print("\n[填报提醒]")
             for p in audit_problems:

@@ -46,6 +46,10 @@ RE_D_NUM = re.compile(r"(\d{1,2})\s*[-/.]\s*(\d{1,2})(?!\d)")
 # 带年份的写法要排在前面，否则 "2026/11/12" 会被 RE_D_NUM 截成 26 月 11 日
 RE_D_FULL = re.compile(r"(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})")
 RE_CLOCK = re.compile(r"(\d{1,2})\s*[:：]\s*(\d{2})")
+# 时间段："9:00-17:30" / "13:00~15:00" / "8:30至11:00"。必须先于 RE_CLOCK 判断，
+# 否则 17:30 会被丢掉，表里只剩开始时间。
+RE_SPAN = re.compile(
+    r"(\d{1,2})\s*[:：]\s*(\d{2})\s*[-~～—至到]\s*(\d{1,2})\s*[:：]\s*(\d{2})")
 
 
 class MergeError(RuntimeError):
@@ -130,6 +134,14 @@ def norm_time(text: str) -> str:
         if k in s:
             seg = k
             break
+    # 时间段要整段保留：9:00-17:30 只留 9:00 会让人以为只到九点
+    span = RE_SPAN.search(s)
+    if span:
+        h1, m1, h2, m2 = span.groups()
+        rng = f"{int(h1)}:{m1}-{int(h2)}:{m2}"
+        if seg:
+            return f"{seg}{rng}" if s.index(seg) < span.start() else f"{rng}-{seg}"
+        return rng
     clock = RE_CLOCK.search(s)
     if clock:
         hh, mm = clock.group(1), clock.group(2)
@@ -264,10 +276,12 @@ _SORT_CFG = {"allday": 0, "morning": 540, "afternoon": 840, "evening": 1140, "no
 
 # 填报里出现"时间待定"却填了具体时刻的，算矛盾
 def audit(items: list[Item], people: list[str],
-          optional: tuple | list = ()) -> list[str]:
+          optional: tuple | list = (), next_items: tuple | list = ()) -> list[str]:
     """填报体检。
 
     optional：选填人员（如机动记录下周行程的联络人），没填不告警。
+    next_items：下周提前填报的事项。只填了下周的人不该被说成「还没填」，
+    否则每周都会误报，真正该催的人反而被淹没。
     """
     out: list[str] = []
     opt = set(optional or ())
@@ -278,11 +292,19 @@ def audit(items: list[Item], people: list[str],
             out.append(f"「{it.text}」勾了待定，但时间填了 {it.time_raw.split(chr(10))[-1]}，请确认")
         if not it.place:
             out.append(f"「{it.text}」没填地点（填报人：{getattr(it, 'filler', '?')}）")
+    per_next: dict[str, int] = {}
+    for it in next_items:
+        f = getattr(it, "filler", "")
+        per_next[f] = per_next.get(f, 0) + 1
     for p in people:
         if p in opt:
             continue
         if per.get(p, 0) == 0:
-            out.append(f"「{p}」还没填任何事项")
+            n = per_next.get(p, 0)
+            if n:
+                out.append(f"「{p}」本周暂无事项（已提前填了下周 {n} 条）")
+            else:
+                out.append(f"「{p}」还没填任何事项")
     return out
 
 
