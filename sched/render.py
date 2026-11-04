@@ -22,6 +22,10 @@ THIN = Side(style="thin", color="FF000000")
 DOUBLE = Side(style="double", color="FF000000")
 NO_SIDE = Side(style=None)
 
+# 打开文件时的视图缩放。手工模板存的是 130%，跟着走，
+# 否则同样的表打开后看着比模板小一号。
+VIEW_ZOOM = 130
+
 
 def _rgb(color: str) -> str:
     """把 6 位颜色补成 8 位 ARGB。
@@ -45,7 +49,7 @@ BODY_ALIGN = {
     5: ("center", True, 0),    # E 地点
     6: ("left", True, 1),      # F 参会人员：左缩进 1 字符，不顶格（对齐原模板）
     7: ("left", True, 0),      # G 材料准备
-    8: ("center", True, 0),    # H 备注
+    8: ("center", True, 0),    # H 备注（有内容时改左对齐，见下）
 }
 CN_PER_LINE = 2.0  # 一个汉字约等于 2 个宽度单位
 
@@ -118,7 +122,10 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
         c.fill = hfill
         c.font = hfont
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=(i == 7))
-        c.border = Border(top=THIN, bottom=THIN, left=THIN, right=THIN)
+        # B|C 之间、C 右边不画竖线（与原模板一致，那条线由 D 列左边提供）
+        fl_side = NO_SIDE if i == 3 else THIN
+        fr_side = NO_SIDE if i in (2, 3) else THIN
+        c.border = Border(top=THIN, bottom=THIN, left=fl_side, right=fr_side)
     ws.merge_cells("B3:C3")
     ws.row_dimensions[3].height = layout["height_header"]
 
@@ -144,12 +151,15 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
                     fnt_color = _rgb(colors["text_red"])
                 c.font = Font(name="宋体", size=size, bold=True, color=fnt_color)
                 h_align, wrap, ind = BODY_ALIGN[ci]
+                # 备注列有内容时左对齐（原模板习惯，长备注居中会跟别的列挤在一起）
+                if ci == 8 and val:
+                    h_align = "left"
                 c.alignment = Alignment(horizontal=h_align, vertical="center",
                                         wrap_text=(wrap or None),
                                         indent=float(ind or 0))
-                # 边框：B|C 之间不画竖线；每行细线，换日首行上下双线
+                # 边框：B|C 之间、C 右边不画竖线；每行细线，换日首行上下双线
                 left = NO_SIDE if ci == 3 else THIN
-                right = NO_SIDE if ci == 2 else THIN
+                right = NO_SIDE if ci in (2, 3) else THIN
                 need_double = (is_first_of_day and it.info.day is not None
                                and not body_first)
                 topside = DOUBLE if need_double else THIN
@@ -209,7 +219,22 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
             ws.page_setup.fitToHeight = 1
     ws.print_options.horizontalCentered = True
     ws.print_title_rows = "3:3"
-    ws.freeze_panes = "A4"
+
+    # ---- 打开时的视图，与手工模板保持一致 ----
+    # 模板存的是 view="pageLayout"（页面布局）+ zoomScale=130。
+    # 不设的话打开会停在普通视图 100%，表头位置、纸张留白、显示比例都和模板不一样，
+    # 并排看就像换了个版式（实测表格宽度差 3.6%、表格顶部差一整条页面边距）。
+    sv = ws.sheet_view
+    sv.view = "pageLayout"
+    sv.zoomScale = VIEW_ZOOM
+    sv.zoomScaleNormal = 100
+    sv.zoomScalePageLayoutView = VIEW_ZOOM
+
+    # 模板没有冻结窗格，去掉以免多出一条冻结线
+    # （页面布局视图本身就是整页可视，不需要锁表头）
+    ws.freeze_panes = None
+    ws.sheet_format.defaultRowHeight = 14.4
+    ws.sheet_format.defaultColWidth = 9
 
 
 def _auto_scale(ws, ncols: int = 8) -> int:
@@ -265,4 +290,7 @@ def build(items: list, note: str, meta: dict, mode: str, cfg: dict,
         _paint(ws, its, nt or note, m, mode, cfg, tag)
 
     wb.active = 0          # 打开就停在本周那张
+    # tabSelected 要和 active 对齐，否则 WPS 打开时可能停在下周那张
+    for i, ws in enumerate(wb.worksheets):
+        ws.sheet_view.tabSelected = (i == 0)
     return wb
