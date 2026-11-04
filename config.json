@@ -63,7 +63,7 @@
   "archive": {
     "enabled": true,
     "dir": "归档",
-    "name_pattern": "行领导工作日程表（{tag}）"
+    "name_pattern": "日程表-{tag}"
   },
   "protect": {
     "enabled": true,
