@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -30,6 +32,37 @@ from sched.snapshot import (apply_diff, archive_dir, compare, latest_baseline,
                             save_snapshot, snapshot_dir)
 
 ROOT = Path(__file__).resolve().parent
+
+
+def save_xlsx(wb, path: Path, retries: int = 4, delay: float = 0.5) -> bool:
+    """稳妥落盘：先写同目录临时文件，再原子替换；被短暂占用时自动重试。
+
+    直接 save() 覆盖目标文件有两个毛病：
+      1. 目标被任何程序（Excel/WPS/预览面板/杀软扫描）以独占方式打开就整条失败；
+      2. 写到一半崩了会留下半截坏文件。
+    先写临时文件再 os.replace，目标本身不会被写坏；占用若只是瞬时的，
+    重试几次就过去了，不必手动关软件。
+    """
+    path = Path(path)
+    tmp = path.with_name(f".{path.stem}.saving.xlsx")
+    try:
+        wb.save(tmp)
+    except PermissionError:
+        return False
+
+    for i in range(retries + 1):
+        try:
+            os.replace(tmp, path)
+            return True
+        except PermissionError:
+            if i == retries:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                return False
+            time.sleep(delay)
+    return False
 
 
 def modes_of(cfg: dict) -> list:
@@ -436,9 +469,7 @@ def main() -> int:
         wb_out = build(main_items, note, meta, mode, cfg, extra=extra)
         name = file_name(key, suffix, cfg, default_title, today, tag)
         path = out_dir / name
-        try:
-            wb_out.save(path)
-        except PermissionError:
+        if not save_xlsx(wb_out, path):
             locked.append(name)
             print(f"写入失败（文件正被占用）：{name}")
             continue
@@ -446,10 +477,11 @@ def main() -> int:
         print(f"生成：{name}")
 
     if locked:
-        print("\n[错误] 下面这些文件正被 Excel/WPS 打开，无法写入：")
+        print("\n[错误] 下面这些文件正被占用，无法写入：")
         for n in locked:
             print("  -", n)
-        print("       请先关掉它们，再重新运行一次。")
+        print("       常见原因：Excel/WPS 打开着；或预览窗口开着这份 xlsx。")
+        print("       关掉后重新运行一次即可（不想改文件时用「只读方式打开」）。")
         if not produced:
             return 3
 
