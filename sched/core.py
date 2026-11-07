@@ -155,6 +155,26 @@ def parse_time(text: str, cfg_sort: dict) -> TimeInfo:
 # 置顶关键词：这些事项不按时间排，直接放当天第一条（行办会、党委会等全体会议）
 TOP_KEYWORDS: tuple = ("行办会", "党委会")
 
+# 事项里常自带「（时间待定）」「(待定)」这类括注。表格已经用浅黄标出待定，
+# 再在正文里写一遍是重复信息，出表前统一抹掉。
+# 只匹配"纯粹的待定说明"——括号里除待定与时间/地点/顿号/逗号外没有别的字，
+# 像「（时间待定，具体另行通知）」这种带信息的，原样保留。
+RE_TBD_NOTE = re.compile(
+    r"[（(【\[]\s*(?:时间|地点|日期|及|、|，|,|\s){0,10}待定"
+    r"(?:时间|地点|日期|及|、|，|,|\s){0,10}[）)】\]]"
+)
+
+
+def clean_text(text: str) -> str:
+    """去掉事项文字里冗余的「（时间待定）」类括注。"""
+    if not text:
+        return text
+    raw = str(text)
+    out = RE_TBD_NOTE.sub("", raw)
+    out = re.sub(r"[ \t\u3000]{2,}", " ", out).strip(" \t\u3000")
+    out = re.sub(r"[，,、；;]\s*。", "。", out)      # 删完括号后"，，。"这种病句
+    return out or raw
+
 
 @dataclass
 class Item:
@@ -174,6 +194,7 @@ class Item:
     top: int = 1                  # 0 = 置顶（行办会、党委会），1 = 正常按时间排
 
     def __post_init__(self):
+        self.text = clean_text(self.text)
         if TOP_KEYWORDS and any(w in self.text for w in TOP_KEYWORDS):
             self.top = 0
 
