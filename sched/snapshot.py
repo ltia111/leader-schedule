@@ -278,7 +278,7 @@ def _read_snap(path: Path) -> Optional[dict]:
 
 def save_snapshot(dir_path: Path, day: date, week: str, src_name: str,
                   items: list, report: str = "",
-                  keep_first: bool = True) -> Path:
+                  keep_first: bool = True, force_first: bool = False) -> Path:
     dir_path.mkdir(parents=True, exist_ok=True)
     payload = {
         "date": day.isoformat(),
@@ -289,9 +289,10 @@ def save_snapshot(dir_path: Path, day: date, week: str, src_name: str,
     }
 
     # 当天第一次运行：先把"今天开始时的样子"留一份，之后当天不再覆盖
+    # force_first：明确声明"这是首版"时重写起点副本，让这一版成为后续比较的基准
     if keep_first:
         fp = first_path(dir_path, day, week)
-        if not fp.exists():
+        if force_first or not fp.exists():
             with open(fp, "w", encoding="utf-8") as f:
                 json.dump(dict(payload, role="first"), f, ensure_ascii=False, indent=1)
 

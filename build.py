@@ -187,6 +187,8 @@ def main() -> int:
     ap.add_argument("--no-backup", action="store_true", help="不备份源文件")
     ap.add_argument("--baseline", help="指定对比基线日期，如 2026-11-01")
     ap.add_argument("--no-snapshot", action="store_true", help="不读写快照，不标新增")
+    ap.add_argument("--first", action="store_true",
+                    help="本周首版：不与历史比较，整表不标浅蓝，并把它作为后续比较基准")
     ap.add_argument("--no-next", action="store_true", help="不生成「下周预告」工作表")
     ap.add_argument("--out", help="输出目录（默认用配置里的 output）")
     ap.add_argument("--mail", action="store_true", help="出表后把结果邮件发给收件人，并推送到手机")
@@ -333,26 +335,29 @@ def main() -> int:
     diff = None
 
     if snap_on and main_items:
-        base, base_path = latest_baseline(sdir, today, tag, args.baseline)
-        if base is None:
-            if args.baseline:
-                print(f"\n[对比] 找不到 {args.baseline} 的快照，本次不标新增")
-            else:
-                print("\n[对比] 本周首次生成（无历史快照），全部作为基线，不标新增")
-            manual = sum(1 for i in items if i.status == "new")
-            if manual:
-                print(f"       源表里手工标蓝的 {manual} 条暂按原样保留")
+        if args.first:
+            print("\n[首版] 本次作为该周第一版，不与历史比较，不标浅蓝")
         else:
-            mark_mod = snap_cfg.get("mark_modified", True)
-            base_label = base.get("date", base_path.stem)
-            if base.get("_today_first"):
-                base_label += "（今日首次运行）"
-            diff = compare(base["items"], main_items,
-                           threshold=snap_cfg.get("similarity", 0.75),
-                           baseline_date=base_label)
-            apply_diff(main_items, diff, mark_modified=mark_mod)
-            print()
-            print(diff.report(main_items, mark_modified=mark_mod))
+            base, base_path = latest_baseline(sdir, today, tag, args.baseline)
+            if base is None:
+                if args.baseline:
+                    print(f"\n[对比] 找不到 {args.baseline} 的快照，本次不标新增")
+                else:
+                    print("\n[对比] 本周首次生成（无历史快照），全部作为基线，不标新增")
+                manual = sum(1 for i in items if i.status == "new")
+                if manual:
+                    print(f"       源表里手工标蓝的 {manual} 条暂按原样保留")
+            else:
+                mark_mod = snap_cfg.get("mark_modified", True)
+                base_label = base.get("date", base_path.stem)
+                if base.get("_today_first"):
+                    base_label += "（今日首次运行）"
+                diff = compare(base["items"], main_items,
+                               threshold=snap_cfg.get("similarity", 0.75),
+                               baseline_date=base_label)
+                apply_diff(main_items, diff, mark_modified=mark_mod)
+                print()
+                print(diff.report(main_items, mark_modified=mark_mod))
 
     problems = validate(main_items, note, year) if main_items else []
     if problems:
@@ -458,10 +463,12 @@ def main() -> int:
     # ---------- 存快照 + 归档当天最终版 ----------
     if snap_on and main_items:
         rep = diff.report(main_items, mark_modified=snap_cfg.get("mark_modified", True)) if diff else (
+            "本周首版，未标新增（首版无可比对象）。" if args.first else
             "本周首次生成，全部作为基线，未标新增。")
         src_label = src.name if src else f"腾讯文档 {doc_id}"
         rep = f"生成时间：{datetime.now():%Y-%m-%d %H:%M:%S}\n源文件：{src_label}\n\n" + rep
-        sp = save_snapshot(sdir, today, tag, src_label, main_items, report=rep)
+        sp = save_snapshot(sdir, today, tag, src_label, main_items, report=rep,
+                           force_first=bool(args.first))
         print(f"\n快照：{sp.name}（{len(main_items)} 条）")
         if snap_cfg.get("archive_output", True):
             adir = archive_dir(sdir, today, tag)
