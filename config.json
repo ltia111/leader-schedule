@@ -65,6 +65,22 @@
     "dir": "归档",
     "name_pattern": "日程表-{tag}"
   },
+  "personal": {
+    "total_doc": "WDgpZLEjRwaG",
+    "auto_title": "{name}的日程填报表（{tag}）",
+    "docs": {
+      "李敏": "WekUeIgatidW"
+    }
+  },
+  "collision": {
+    "leaders": [
+      "李书记",
+      "秦行长",
+      "王行长",
+      "孙行长",
+      "范行长"
+    ]
+  },
   "protect": {
     "enabled": true,
     "sum_sheet": "汇总",

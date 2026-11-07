@@ -209,6 +209,24 @@ python build.py
 | `python tools/rollover.py <file_id>` | 正式翻页：清上周的行，留住提前填的下周内容 |
 | `python tools/reset_doc.py <file_id> --dry-run` | 演练「清空全部填报内容」，只看不动 |
 | `python tools/reset_doc.py <file_id>` | 清空所有填报数据，只留表头和格式（换周彻底重来时用） |
+| `python tools/collect.py --dry-run` | 演练「汇总个人表到总表」，只看差异不写入 |
+| `python tools/collect.py` | **汇总**：读各人个人表 → 覆盖写总表 → 差异报告 + 撞会提示 + 快照 |
+
+#### 分片填报（方案 V2.1）
+
+领导要求填报人只能看自己那张表时，用这套：每人一份独立文档（各含本人一张表 + 填写说明），
+只发本人链接；总表退居为汇总视图，只有管理员看。
+
+```
+同事在各自个人表填  →  python tools/collect.py  →  总表更新  →  python build.py --doc <总表>
+```
+
+- 个人表清单与总表编号写在 `config.json` 的 `personal.docs` / `personal.total_doc`
+- 覆盖式且幂等：个人表是唯一权威源，连跑多次结果一致
+- 汇总时会自动报「谁没交」，并提示「同一天同一领导」的撞会
+- 每次汇总留 `snapshots/collect_{时间戳}.json`，可回溯上周谁报了什么
+- 同事的表第 1 行已加保护区域，改不动表头
+
 
 Windows 下也可以直接双击 `生成日程表.bat` / `从云文档出表.bat` / `周五归档并翻页.bat`。
 

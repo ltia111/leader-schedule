@@ -180,14 +180,19 @@ def _header_map(row: list[str], fields: Optional[list[str]] = None) -> dict[str,
 
 def read_doc(file_id: str, year: int, sum_name: str = "汇总",
              leader_col: str = DEFAULT_LEADER_COL,
-             li_keys: Optional[tuple | list] = None) -> tuple[list[Item], list[str], list[dict]]:
-    """读取整份文档，返回 (事项列表, 警告, 各人的原始条数统计)。"""
+             li_keys: Optional[tuple | list] = None,
+             require_sum: bool = True) -> tuple[list[Item], list[str], list[dict]]:
+    """读取整份文档，返回 (事项列表, 警告, 各人的原始条数统计)。
+
+    require_sum=False 用于个人填报表（V2.x 分片填报）：那种文档只有一张
+    人员表加填写说明，本来就没有汇总表，不该因此报错。
+    """
     flds = fill_fields(leader_col)
     sheets = tc.sheet_list(file_id)
     if not sheets:
         raise MergeError("文档里没有任何 Sheet")
     by_name = {s["sheet_name"]: s for s in sheets}
-    if sum_name not in by_name:
+    if require_sum and sum_name not in by_name:
         raise MergeError(f"找不到名为「{sum_name}」的汇总 Sheet")
 
     items: list[Item] = []
