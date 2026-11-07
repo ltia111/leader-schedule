@@ -211,6 +211,8 @@ python build.py
 | `python tools/reset_doc.py <file_id>` | 清空所有填报数据，只留表头和格式（换周彻底重来时用） |
 | `python tools/collect.py --dry-run` | 演练「汇总个人表到总表」，只看差异不写入 |
 | `python tools/collect.py` | **汇总**：读各人个人表 → 覆盖写总表 → 差异报告 + 撞会提示 + 快照 |
+| `python tools/setup_personal.py` | **批量建个人表**：复制→删多余表→锁表头→设链接可编辑（已有的跳过，`--rebuild` 重做） |
+| `python tools/collect.py --distribute` | 反向：把总表最新内容刷进各人个人表（切换前补差用） |
 
 #### 分片填报（方案 V2.1）
 

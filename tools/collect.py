@@ -140,37 +140,47 @@ def diff_sheet(old: list[list[str]], new: list[list[str]],
             "old_n": len(o), "new_n": len(n)}
 
 
-# ---------------------------------------------------------------- 写总表
+# ---------------------------------------------------------------- 写入
 
-def write_person(total: str, g_sheet: dict, person: dict, dry: bool) -> dict:
-    """把一个人的数据覆盖写进总表对应 Sheet，返回差异统计。"""
-    g_sid = g_sheet["sheet_id"]
-    g_head_rows = tc.read_range(total, g_sid, 0, 0, 0, 20)
-    g_head = [(c or "").strip() for c in (g_head_rows[0] if g_head_rows else [])]
-    g_hmap = _header_map(g_head)
-    if C_TEXT not in g_hmap:
-        raise RuntimeError(f"总表「{g_sheet['sheet_name']}」表头不认识，跳过")
+def write_into(dst_doc: str, dst_sheet: dict, src_head: list[str],
+               src_hmap: dict[str, int], src_rows: list[list[str]],
+               dry: bool) -> dict:
+    """把 src_rows 按「字段名」对齐后覆盖写进 dst_sheet，只动数据区。
 
-    old_rows = tc.read_range(total, g_sid, 1, 0, MAX_ROWS, max(len(g_head), len(person["head"])) - 1)
-    old_rows = [list(r) + [""] * (len(g_head) - len(r)) for r in old_rows]
+    按字段名对齐而不是按列号硬搬 —— 谁插过一列、调过顺序，都不会错位。
+    """
+    sid = dst_sheet["sheet_id"]
+    head_rows = tc.read_range(dst_doc, sid, 0, 0, 0, 20)
+    head = [(c or "").strip() for c in (head_rows[0] if head_rows else [])]
+    hmap = _header_map(head)
+    if C_TEXT not in hmap:
+        raise RuntimeError(f"「{dst_sheet['sheet_name']}」表头不认识，跳过")
 
-    # 按字段名对齐，不按列号硬搬——同事插了列也不会错位
+    old_rows = tc.read_range(dst_doc, sid, 1, 0, MAX_ROWS,
+                             max(len(head), len(src_head)) - 1)
+    old_rows = [list(r) + [""] * (len(head) - len(r)) for r in old_rows]
+
     out: list[list[str]] = []
-    for prow in person["rows"]:
-        line = [""] * len(g_head)
-        for fname, gj in g_hmap.items():
-            pi = person["hmap"].get(fname)
-            if pi is not None and pi < len(prow):
-                line[gj] = prow[pi]
+    for row in src_rows:
+        line = [""] * len(head)
+        for fname, j in hmap.items():
+            i = src_hmap.get(fname)
+            if i is not None and i < len(row):
+                line[j] = row[i]
         out.append(line)
 
-    d = diff_sheet([r for r in old_rows if (r[g_hmap[C_TEXT]] or "").strip()], out, g_hmap)
-
+    d = diff_sheet([r for r in old_rows if (r[hmap[C_TEXT]] or "").strip()], out, hmap)
     if not dry:
-        tc.clear_cells(total, g_sid, r1=1, rows=MAX_ROWS, cols=len(g_head))
+        tc.clear_cells(dst_doc, sid, r1=1, rows=MAX_ROWS, cols=len(head))
         if out:
-            tc.write_csv(total, g_sid, 1, 0, out)
+            tc.write_csv(dst_doc, sid, 1, 0, out)
     return d
+
+
+def write_person(total: str, g_sheet: dict, person: dict, dry: bool) -> dict:
+    """个人表 → 总表。"""
+    return write_into(total, g_sheet, person["head"], person["hmap"],
+                      person["rows"], dry)
 
 
 # ---------------------------------------------------------------- 撞会
@@ -223,10 +233,68 @@ def find_collisions(data: dict[str, dict], leaders: list[str]) -> list[str]:
 
 # ---------------------------------------------------------------- 主流程
 
+def distribute(total: str, docs: dict[str, str], dry: bool) -> int:
+    """总表 → 个人表（切换前补差用）。
+
+    测试期间同事可能还在总表里填，这时个人表是旧快照。
+    正式切换前跑一次，把总表最新内容刷进各人的表，两边对齐后再关总表。
+    """
+    g_sheets = {s["sheet_name"]: s for s in tc.sheet_list(total)}
+    print(f"{'填报人':<8}{'条数':>4}  {'新增':>4}{'修改':>4}{'删除':>4}   状态")
+    print("-" * 52)
+    touched = 0
+    for name, fid in docs.items():
+        g = g_sheets.get(name)
+        if not g:
+            print(f"{name:<8}   —   总表没有这张表，跳过")
+            continue
+        head_rows = tc.read_range(total, g["sheet_id"], 0, 0, 0, 20)
+        head = [(c or "").strip() for c in (head_rows[0] if head_rows else [])]
+        hmap = _header_map(head)
+        if C_TEXT not in hmap:
+            print(f"{name:<8}   —   表头不认识，跳过")
+            continue
+        rows = tc.read_range(total, g["sheet_id"], 1, 0, MAX_ROWS, len(head) - 1)
+        rows = [list(r) + [""] * (len(head) - len(r)) for r in rows]
+        rows = [r for r in rows if (r[hmap[C_TEXT]] or "").strip()]
+
+        dst = None
+        for s in tc.sheet_list(fid):
+            hr = tc.read_range(fid, s["sheet_id"], 0, 0, 0, 20)
+            cols = "".join(hr[0]) if hr else ""
+            if C_TEXT in cols and "日期" in cols:
+                dst = s
+                break
+        if not dst:
+            print(f"{name:<8}   —   个人表里找不到填报表")
+            continue
+
+        try:
+            d = write_into(fid, dst, head, hmap, rows, dry)
+        except Exception as e:
+            print(f"{name:<8}   —   写入失败（{e}）")
+            continue
+        flag = "预览" if dry else ("有变化" if (d["added"] or d["removed"] or d["changed"]) else "无变化")
+        if d["added"] or d["removed"] or d["changed"]:
+            touched += 1
+        print(f"{name:<8}{d['new_n']:>4}  {len(d['added']):>4}{len(d['changed']):>4}"
+              f"{len(d['removed']):>4}   {flag}")
+        for k in d["added"]:
+            print(f"          + {k[0]} {k[1][:30]}")
+        for k in d["changed"]:
+            print(f"          ~ {k[0]} {k[1][:30]}")
+        for k in d["removed"]:
+            print(f"          - {k[0]} {k[1][:30]}")
+    print(f"\n{touched} 人需要同步{'（预览，未写入）' if dry else ''}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="汇总个人填报表到总表")
     ap.add_argument("--doc", help="总表文档 ID（默认取 config 里的 personal.total_doc）")
     ap.add_argument("--dry-run", action="store_true", help="只报差异，不写入")
+    ap.add_argument("--distribute", action="store_true",
+                    help="反向：把总表数据刷进各人个人表（切换前补差用）")
     args = ap.parse_args(argv)
 
     cfg = load_cfg()
@@ -239,6 +307,11 @@ def main(argv: list[str] | None = None) -> int:
     if not docs:
         print("[错误] config.json 的 personal.docs 是空的，没有可汇总的个人表。")
         return 2
+
+    if args.distribute:
+        print(f"总表：{total}")
+        print(f"方向：总表 → {len(docs)} 份个人表{'（预览）' if args.dry_run else ''}\n")
+        return distribute(total, docs, args.dry_run)
 
     flds = merge.fill_fields((cfg.get("people") or {}).get("leader_column") or "李行长参加")
     print(f"总表：{total}")
