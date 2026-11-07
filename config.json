@@ -39,7 +39,11 @@
     "morning": 540,
     "afternoon": 840,
     "evening": 1140,
-    "no_date": 999999
+    "no_date": 999999,
+    "top_keywords": [
+      "行办会",
+      "党委会"
+    ]
   },
   "limits": {
     "fit_min_scale": 50,

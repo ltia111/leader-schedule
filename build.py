@@ -198,6 +198,11 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = load_cfg()
+    # 置顶关键词：行办会、党委会这类全体会议不按时间排，放当天第一条
+    from sched import core as _core
+    _kw = (cfg.get("sort") or {}).get("top_keywords")
+    if _kw is not None:
+        _core.TOP_KEYWORDS = tuple(x for x in _kw if x)
     year = int(cfg.get("year") or date.today().year)
     ppl_cfg = cfg.get("people", {})
     leader_label = cfg.get("outputs", {}).get("leader_label", "领导版")

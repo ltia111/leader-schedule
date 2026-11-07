@@ -152,6 +152,10 @@ def parse_time(text: str, cfg_sort: dict) -> TimeInfo:
 
 
 # ---------- 数据模型 ----------
+# 置顶关键词：这些事项不按时间排，直接放当天第一条（行办会、党委会等全体会议）
+TOP_KEYWORDS: tuple = ("行办会", "党委会")
+
+
 @dataclass
 class Item:
     seq: int
@@ -167,11 +171,16 @@ class Item:
     src_height: Optional[float] = None
     info: TimeInfo = field(default_factory=TimeInfo)
     issues: list = field(default_factory=list)
+    top: int = 1                  # 0 = 置顶（行办会、党委会），1 = 正常按时间排
+
+    def __post_init__(self):
+        if TOP_KEYWORDS and any(w in self.text for w in TOP_KEYWORDS):
+            self.top = 0
 
     @property
     def sort_key(self):
         d = self.info.day or (99, 99)
-        return (d[0], d[1], self.info.minutes, self.seq)
+        return (d[0], d[1], self.top, self.info.minutes, self.seq)
 
 
 def group_by_day(items: list) -> list:
