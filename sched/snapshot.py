@@ -356,16 +356,19 @@ def latest_baseline(dir_path: Path, today: date, week: str,
             return hits[0][1], hits[0][2]
         return None, None
 
-    cands = [x for x in load_all(dir_path)
-             if x[0] < today and x[1].get("week") == week]
-    if cands:
-        sd, data, f = max(cands, key=lambda x: x[0])
-        return data, f
-
-    # 没有更早的基线：看今天有没有"起点"副本（当天第二次及以后的运行）
+    # 今天的"起点"副本最优先：当天第二次及以后的运行都跟今早首次出表比，
+    # 这样"今天改了什么"才标得准。放在更早日期之前，否则只要昨天出过表，
+    # 起点副本就永远用不上，整张表会被判成"全新"而刷成一片浅蓝。
     fp = first_path(dir_path, today, week)
     data = _read_snap(fp)
     if data is not None:
         data["_today_first"] = True
         return data, fp
+
+    # 今天还没出过表：取同一周、早于今天的最近一份
+    cands = [x for x in load_all(dir_path)
+             if x[0] < today and x[1].get("week") == week]
+    if cands:
+        sd, data, f = max(cands, key=lambda x: x[0])
+        return data, f
     return None, None
