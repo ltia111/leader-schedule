@@ -107,6 +107,16 @@
     "attach": "all",
     "subject": "南京分行班子成员日程表（{tag}）"
   },
+  "watch": {
+    "_说明": "云文档改动监测：先查文件修改时间(1次调用)，变了才全量比对；只在 hours 时段内检查",
+    "enabled": true,
+    "hours": [
+      8,
+      21
+    ],
+    "interval_minutes": 15,
+    "notify_mail": false
+  },
   "notify": {
     "enabled": true,
     "title": "日程表已发送",

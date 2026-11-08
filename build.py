@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from datetime import date, datetime, timedelta
@@ -621,6 +622,19 @@ def mail_and_notify(cfg: dict, args, produced: list, title: str, tag: str,
                          channels=ncfg.get("channels") or None, verbose=True)
         if not pr["ok"]:
             print("  [提醒] 没有一个推送通道成功，邮件本身已发出，结果只记在 logs/notify.log")
+
+    # 邮件发出去了，这一版就算"已发布版本"：记下文档时间戳，
+    # 之后谁再改云文档，改动监测（tools/watch.py）就能立刻发现并提醒。
+    try:
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "watch.py"), "--bind"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        tail = (r.stdout or "").strip().splitlines()
+        if r.returncode == 0 and tail:
+            print("  " + tail[-1])
+        elif r.returncode != 0:
+            print(f"  [提醒] 发布版本标记失败：{(r.stderr or '').strip()[:120]}")
+    except Exception as e:                       # noqa: BLE001
+        print(f"  [提醒] 发布版本标记失败：{e}")
 
     return True
 
