@@ -123,23 +123,14 @@ def describe(group: list) -> str:
 def apply_merge(items: list, groups: list) -> tuple:
     """按「留最全那条」合并，其余条目不进表。返回 (留下的, 被并掉的)。
 
-    被并掉的条目的独有信息不进主条，只记在主条备注里——
-    免得把「条线部门总经理室成员」和「分行部室主要负责人」这种同义不同名的
-    写法硬拼在一起，反而更乱。
+    被并掉的条目**不写进主条备注**——老爸 11-08 的确定稿把「某某另报：…」
+    全删了，他要的是干净的备注列。被并掉的是谁，写在控制台里供他核对即可。
     """
     drop = set()
     dropped = []
     for g in groups:
         main = g[0]
-        extra = []
         for sub in g[1:]:
             drop.add(id(sub))
-            dropped.append(sub)
-            who = sub.filler or "他人"
-            brief = (sub.people or "").replace("\n", "、").strip()
-            if brief:
-                extra.append(f"{who}另报：{brief}")
-        if extra:
-            note = "；".join(extra)
-            main.remark = (main.remark + "；" + note) if main.remark else note
+            dropped.append((main, sub))
     return [it for it in items if id(it) not in drop], dropped

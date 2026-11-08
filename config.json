@@ -13,9 +13,10 @@
   "colors": {
     "header_bg": "294A93",
     "header_fg": "FFFFFF",
-    "row_tbd": "FFFF99",
+    "row_tbd": "FFF3CA",
     "row_new": "D9E1F4",
-    "text_red": "FF0000"
+    "text_red": "FF0000",
+    "_说明": "row_tbd 是待定行的底色，按老爸 11-08 指定改为 FFF3CA（此前用过 FCF1CC、FFFF99）"
   },
   "layout": {
     "columns": {
@@ -35,15 +36,13 @@
     "height_new_row": 48
   },
   "sort": {
+    "_说明": "当日排序：全天(0)最前 → 具体钟点按先后 → 笼统时段(上午/下午/晚上) → 无时间最后。top_keywords 留空表示不置顶任何事项。",
     "allday": 0,
     "morning": 540,
     "afternoon": 840,
     "evening": 1140,
     "no_date": 999999,
-    "top_keywords": [
-      "行办会",
-      "党委会"
-    ]
+    "top_keywords": []
   },
   "limits": {
     "fit_min_scale": 50,

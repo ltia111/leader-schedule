@@ -364,7 +364,12 @@ def main() -> int:
             main_items, merged_away = dedupe.apply_merge(main_items, groups)
             print(f"\n已合并：{total} 条并为 {len(groups)} 条，"
                   f"本周共 {len(main_items)} 条")
-            print("  （被并掉那些条目的参会人员记在同一条的备注里）")
+            for main, sub in merged_away:
+                who = sub.filler or "他人"
+                brief = (sub.people or "").replace("\n", "、").strip()
+                print(f"  · 并入「{main.text[:20]}」：{who} 报的 "
+                      f"{sub.text[:16]}" + (f"（{brief[:24]}）" if brief else ""))
+            print("  （备注列不写合并说明，以上仅供核对）")
 
     meta = {"title": default_title,
             "subtitle": week_range_label(main_mon),
@@ -437,7 +442,7 @@ def main() -> int:
                 print()
                 print(diff.report(main_items, mark_modified=mark_mod))
                 if merged_away:
-                    names = "、".join(x.text for x in merged_away[:6])
+                    names = "、".join(sub.text for _, sub in merged_away[:6])
                     print(f"  （上面的「消失」里，有 {len(merged_away)} 条是本次合并掉的，"
                           f"不算误删：{names}）")
 

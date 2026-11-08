@@ -109,6 +109,12 @@ class TimeInfo:
     minutes: int = 999999                # 当日排序权重（分钟）
     kind: str = "unknown"                # allday/morning/afternoon/evening/clock/none
     tbd: bool = False                    # 时间待定
+    # 当日排序档位（老爸 11-08 定的规矩）：
+    #   0 全天 → 排这一天最上面
+    #   1 具体钟点 → 按时间先后
+    #   2 笼统时段（上午/下午/晚上）→ 全排在具体钟点之后
+    #   3 没写时间 → 排这一天最后
+    tier: int = 3
 
 
 def parse_time(text: str, cfg_sort: dict) -> TimeInfo:
@@ -132,18 +138,19 @@ def parse_time(text: str, cfg_sort: dict) -> TimeInfo:
             clock_min = hh * 60 + mm
 
     if "全天" in s:
-        info.kind, info.minutes = "allday", cfg_sort["allday"]
+        info.kind, info.minutes, info.tier = "allday", cfg_sort["allday"], 0
     elif clock_min is not None:
-        info.kind, info.minutes = "clock", clock_min
+        info.kind, info.minutes, info.tier = "clock", clock_min, 1
     elif "上午" in s:
-        info.kind, info.minutes = "morning", cfg_sort["morning"]
+        info.kind, info.minutes, info.tier = "morning", cfg_sort["morning"], 2
     elif "下午" in s:
-        info.kind, info.minutes = "afternoon", cfg_sort["afternoon"]
+        info.kind, info.minutes, info.tier = "afternoon", cfg_sort["afternoon"], 2
     elif "晚" in s:
-        info.kind, info.minutes = "evening", cfg_sort["evening"]
+        info.kind, info.minutes, info.tier = "evening", cfg_sort["evening"], 2
 
     if info.day is None:
         info.minutes = cfg_sort["no_date"]
+        info.tier = 3
     if "时间待定" in s and not has_clock:
         info.tbd = True
     if info.day is None:
@@ -152,8 +159,10 @@ def parse_time(text: str, cfg_sort: dict) -> TimeInfo:
 
 
 # ---------- 数据模型 ----------
-# 置顶关键词：这些事项不按时间排，直接放当天第一条（行办会、党委会等全体会议）
-TOP_KEYWORDS: tuple = ("行办会", "党委会")
+# 置顶关键词：命中的事项不按时间排、直接放当天第一条。
+# 老爸 11-08 定：不再给任何事项开后门，全部按时间排（党委会也一样），
+# 所以默认为空。要恢复某条置顶，往 config.json 的 sort.top_keywords 里加词即可。
+TOP_KEYWORDS: tuple = ()
 
 # 事项里常自带「（时间待定）」「(待定)」这类括注。表格已经用浅黄标出待定，
 # 再在正文里写一遍是重复信息，出表前统一抹掉。
@@ -200,8 +209,11 @@ class Item:
 
     @property
     def sort_key(self):
+        # 先按当日的「代表时刻」排（全天=0、钟点=实际分钟、上午=540、下午=840），
+        # 同一时刻再按档位分开——这样「9:00」会排在「上午」前面，
+        # 但「上午」不会掉到「16:30」后面去。
         d = self.info.day or (99, 99)
-        return (d[0], d[1], self.top, self.info.minutes, self.seq)
+        return (d[0], d[1], self.top, self.info.minutes, self.info.tier, self.seq)
 
 
 # 地点里出现这些词，说明还没定死
