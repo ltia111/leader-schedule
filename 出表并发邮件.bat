@@ -14,7 +14,7 @@ echo.
 set DOC_ID=WDgpZLEjRwaG
 if not "%~1"=="" set DOC_ID=%~1
 
-python build.py --doc %DOC_ID% --mail
+python build.py --doc %DOC_ID% --mail --dedupe merge
 
 if errorlevel 1 (
     echo.

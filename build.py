@@ -24,11 +24,11 @@ from pathlib import Path
 
 import openpyxl
 
-from sched import protect
+from sched import dedupe, polish, protect
 from sched.core import (check_li, format_people, item_date, monday_of,
                         read_items, sort_items, split_by_week, tag_of_week,
                         validate, week_dates, week_range_label)
-from sched.render import build
+from sched.render import build, take_notes
 from sched.snapshot import (apply_diff, archive_dir, compare, latest_baseline,
                             save_snapshot, snapshot_dir)
 
@@ -231,6 +231,9 @@ def main() -> int:
     ap.add_argument("--mail-dry", action="store_true", help="只演练邮件内容，不真发")
     ap.add_argument("--archive", action="store_true",
                     help="出表后把三份成品按周存到「归档/行领导工作日程表（周区间）/」")
+    ap.add_argument("--dedupe", choices=["ask", "merge", "keep"],
+                    help="同一场会被多人报名时怎么办：ask=列清单等确认（默认），"
+                         "merge=按信息最全的一条合并，keep=都保留")
     args = ap.parse_args()
 
     cfg = load_cfg()
@@ -306,6 +309,18 @@ def main() -> int:
 
     items = sort_items(local_items + doc_items)
 
+    # ---------- 文字润色 ----------
+    # 只整理「说法」：称谓补全、部门后面的人名换成「负责人」、去掉开头的动词。
+    # 时间、地点、日期、参会人名单一律不动，吃不准的原样留着。
+    bare = polish.unknown_terms(items)
+    touched = polish.apply_all(items, cfg)
+    if touched:
+        print(f"\n文字润色：{len(touched)} 条（称谓补全 / 部门去人名 / 去动词前缀）")
+    if bare:
+        print("  这几处称呼没有把握，原样留着，请你顺手看一眼：")
+        for word, who in bare[:8]:
+            print(f"    · {word}　（{who or '他人'}报送）")
+
     # ---------- 定周 + 切成本周 / 下周 ----------
     # 双源时不用 current_doc.json 的周，否则本地的本周会被判成"更远的周"
     main_mon, why = resolve_main_week(items, year, args.week, doc_id,
@@ -321,6 +336,35 @@ def main() -> int:
         next_items = sort_items(local_next + doc_items)
     else:
         main_items, next_items, far_items = split_by_week(items, main_mon, year)
+
+    # ---------- 同一场会被多人分别报名 ----------
+    # 默认只列清单不合并，等老爸定；--dedupe merge 才真合并，keep 就都留着。
+    dcfg = cfg.get("dedupe") or {}
+    dmode = (args.dedupe or dcfg.get("mode") or "ask").lower()
+    merged_away: list = []
+    groups = dedupe.find_groups(main_items) if main_items else []
+    if groups and dmode != "keep":
+        total = sum(len(g) for g in groups)
+        print(f"\n[疑似重复] 有 {len(groups)} 组像是同一场会，共 {total} 条：")
+        for i, g in enumerate(groups, 1):
+            d = g[0].info.day
+            day = f"{d[0]}月{d[1]}日" if d else "日期待定"
+            print(f"\n  第 {i} 组　{day}　{len(g)} 条")
+            for x in g:
+                star = "★" if x is g[0] else " "
+                t = (x.time_raw or "").replace("\n", " ")
+                print(f"   {star} [{x.filler}] {x.text}")
+                print(f"         {t}　{x.place or '(地点空)'}")
+                print(f"         参会：{(x.people or '(空)').replace(chr(10), ' / ')}")
+            print(f"   　建议留：{g[0].text}（信息最全的一条）")
+        if dmode == "ask" and not args.check:
+            print("\n先不出表。你定了之后加 --dedupe merge 合并，或 --dedupe keep 都保留。")
+            return 3
+        if dmode == "merge":
+            main_items, merged_away = dedupe.apply_merge(main_items, groups)
+            print(f"\n已合并：{total} 条并为 {len(groups)} 条，"
+                  f"本周共 {len(main_items)} 条")
+            print("  （被并掉那些条目的参会人员记在同一条的备注里）")
 
     meta = {"title": default_title,
             "subtitle": week_range_label(main_mon),
@@ -392,6 +436,10 @@ def main() -> int:
                 apply_diff(main_items, diff, mark_modified=mark_mod)
                 print()
                 print(diff.report(main_items, mark_modified=mark_mod))
+                if merged_away:
+                    names = "、".join(x.text for x in merged_away[:6])
+                    print(f"  （上面的「消失」里，有 {len(merged_away)} 条是本次合并掉的，"
+                          f"不算误删：{names}）")
 
     problems = validate(main_items, note, year) if main_items else []
     if problems:
@@ -476,6 +524,9 @@ def main() -> int:
             continue
         produced.append(path)
         print(f"生成：{name}")
+
+    for line in take_notes():
+        print(f"  [版式] {line}")
 
     if locked:
         print("\n[错误] 下面这些文件正被占用，无法写入：")

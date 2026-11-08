@@ -18,7 +18,7 @@ if not "%~1"=="" set DOC_ID=%~1
 echo [第一步] 出本周最终版并归档
 echo.
 rem 想顺便发邮件，把下面这行的 --archive 改成 --archive --mail
-python build.py --doc %DOC_ID% --archive
+python build.py --doc %DOC_ID% --archive --dedupe merge
 
 if errorlevel 1 (
     echo.

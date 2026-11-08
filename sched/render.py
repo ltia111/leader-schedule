@@ -16,10 +16,20 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
-from .core import Item, group_by_day, week_label
+from .core import Item, group_by_day, is_confirmed, week_label
 
 THIN = Side(style="thin", color="FF000000")
 DOUBLE = Side(style="double", color="FF000000")
+
+# 渲染过程中值得回报给老爸的话（比如版式被迫改成竖版），由 build 取走打印
+NOTES: list = []
+
+
+def take_notes() -> list:
+    """取走并清空这次渲染记下的提示。"""
+    out = NOTES[:]
+    NOTES.clear()
+    return out
 NO_SIDE = Side(style=None)
 
 # 打开文件时的视图缩放。手工模板存的是 130%，跟着走，
@@ -165,7 +175,7 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
                                and not body_first)
                 topside = DOUBLE if need_double else THIN
                 c.border = Border(top=topside, bottom=THIN, left=left, right=right)
-                if it.status == "tbd":
+                if it.status == "tbd" and not is_confirmed(it):
                     c.fill = fill_tbd
                 elif it.status == "new":
                     c.fill = fill_new
@@ -224,7 +234,19 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
             # 后者由 Excel/WPS 各自计算，不同软件算出来的不一样，
             # 打印预览里看到的和实际打出来的容易对不上。
             ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=False)
-            ws.page_setup.scale = _auto_scale(ws)
+            sc = _auto_scale(ws)
+            # 默认横向，事项多到横向一页塞不下就退回竖版（竖版能多放几行）
+            fallback = page.get("fallback_orientation")
+            if fallback and sc < int(page.get("min_scale", 70)):
+                ws.page_setup.orientation = fallback
+                sc2 = _auto_scale(ws)
+                if sc2 > sc:
+                    NOTES.append(f"{mode}：事项偏多，横向排不下，已改用"
+                                 f"{'纵向' if fallback == 'portrait' else '横向'}")
+                    sc = sc2
+                else:
+                    ws.page_setup.orientation = page["orientation"]
+            ws.page_setup.scale = sc
         else:
             ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
             ws.page_setup.fitToWidth = 1

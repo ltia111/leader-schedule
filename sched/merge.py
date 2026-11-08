@@ -18,7 +18,7 @@ import re
 from typing import Optional
 
 from . import tcloud as tc
-from .core import Item, TimeInfo, parse_time
+from .core import Item, TimeInfo, is_confirmed, parse_time
 
 # 填报 Sheet 的列名（按名取，不按位置）
 C_DATE, C_TIME, C_TEXT = "日期", "时间", "事项"
@@ -294,7 +294,11 @@ def audit(items: list[Item], people: list[str],
     for it in items:
         per[getattr(it, "filler", "")] = per.get(getattr(it, "filler", ""), 0) + 1
         if it.status == "tbd" and RE_CLOCK.search(it.time_raw or "") and "时间待定" not in (it.time_raw or ""):
-            out.append(f"「{it.text}」勾了待定，但时间填了 {it.time_raw.split(chr(10))[-1]}，请确认")
+            if is_confirmed(it):
+                out.append(f"「{it.text}」勾了待定，但时间地点都填全了，已按确定处理（不标黄）")
+            else:
+                out.append(f"「{it.text}」勾了待定，但时间填了 "
+                           f"{it.time_raw.split(chr(10))[-1]}，请确认")
         if not it.place:
             out.append(f"「{it.text}」没填地点（填报人：{getattr(it, 'filler', '?')}）")
     per_next: dict[str, int] = {}

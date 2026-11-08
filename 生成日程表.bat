@@ -7,7 +7,7 @@ echo   南京分行班子成员日程表 一键生成
 echo   源文件：见 config.json 里的 source
 echo ============================================
 echo.
-python build.py %*
+python build.py --dedupe merge %*
 echo.
 if errorlevel 1 (
   echo [失败] 请把上面的提示发给小宝看。

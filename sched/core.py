@@ -204,6 +204,25 @@ class Item:
         return (d[0], d[1], self.top, self.info.minutes, self.seq)
 
 
+# 地点里出现这些词，说明还没定死
+RE_PLACE_TBD = re.compile(r"待定|另行通知|另定|未定|再定|待确认")
+
+
+def is_confirmed(it: "Item") -> bool:
+    """这条日程算不算「已经确定」。
+
+    填报时勾了「时间待定」，但时间已经精确到钟点（14:00、16:30-17:30）、
+    地点也具体（不为空、不写着「待定」），那就是定了——不该再刷黄。
+    只有时间笼统（上午／下午／全天）或地点没定的，才是真待定。
+    """
+    if it.info.kind != "clock":
+        return False
+    place = (it.place or "").strip()
+    if not place:
+        return False
+    return not RE_PLACE_TBD.search(place)
+
+
 def group_by_day(items: list) -> list:
     """按日期分组，返回 [(day, [items]), ...]；无日期的归到 None 组，排最后。"""
     buckets, order = {}, []

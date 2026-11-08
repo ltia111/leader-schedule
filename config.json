@@ -135,11 +135,27 @@
       "李书记",
       "班子全体",
       "班子成员",
+      "全体行领导",
       "李行长"
     ],
     "optional": [
       "刘涛"
     ]
+  },
+  "polish": {
+    "_说明": "出表前的文字润色：只整理说法，不碰时间地点。吃不准的原样输出。",
+    "enabled": true,
+    "abbr": true,
+    "drop_prefix": true,
+    "clear_slash": true,
+    "keep_owner_prefix": [
+      "总行",
+      "省行"
+    ]
+  },
+  "dedupe": {
+    "_说明": "同一场会被多人分别报名的合并。ask=先列清单等确认，merge=直接合并，keep=都保留",
+    "mode": "ask"
   },
   "page": {
     "登记表": {
@@ -164,7 +180,7 @@
       "auto_scale": true
     },
     "李行长": {
-      "orientation": "portrait",
+      "orientation": "landscape",
       "fit": true,
       "margin": [
         0.3542,
@@ -172,7 +188,9 @@
         0.3222,
         0.1375
       ],
-      "auto_scale": true
+      "auto_scale": true,
+      "fallback_orientation": "portrait",
+      "min_scale": 70
     }
   }
 }

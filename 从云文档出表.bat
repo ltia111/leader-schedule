@@ -18,7 +18,7 @@ set SNAP=
 echo 文档：%DOC_ID%
 echo.
 
-python build.py --doc %DOC_ID% --no-backup %SNAP%
+python build.py --doc %DOC_ID% --no-backup %SNAP% --dedupe merge
 
 if errorlevel 1 (
     echo.
