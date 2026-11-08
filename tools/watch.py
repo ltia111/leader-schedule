@@ -119,6 +119,15 @@ def ts_text(ms) -> str:
         return "未记录"
 
 
+def latest_snapshot() -> Path | None:
+    """最近一次出表写下的快照（排除 __first 副本与 collect_ 快照）。"""
+    cands = [p for p in (ROOT / "snapshots").glob("*.json")
+             if "__first" not in p.name and not p.name.startswith("collect_")]
+    if not cands:
+        return None
+    return max(cands, key=lambda p: p.stat().st_mtime)
+
+
 def find_published_snapshot(st: dict) -> Path | None:
     """已发布版本对应的快照文件。优先用状态里记的，其次找最新一份。"""
     rec = (st.get("published") or {}).get("snapshot")
@@ -126,11 +135,7 @@ def find_published_snapshot(st: dict) -> Path | None:
         p = ROOT / rec
         if p.exists():
             return p
-    cands = [p for p in (ROOT / "snapshots").glob("*.json")
-             if "__first" not in p.name and not p.name.startswith("collect_")]
-    if not cands:
-        return None
-    return max(cands, key=lambda p: p.stat().st_mtime)
+    return latest_snapshot()
 
 
 def snapshot_items(path: Path | None) -> list:
@@ -204,7 +209,7 @@ def render_report(meta: dict, base_rec: dict, diff, cur: list) -> tuple[bool, st
 def cmd_bind(doc: str, st: dict) -> int:
     meta = doc_meta(doc)
     _count_call(st)
-    snap = find_published_snapshot(st)
+    snap = latest_snapshot()
     items = snapshot_items(snap)
     st["doc"] = doc
     st["published"] = {
@@ -217,6 +222,7 @@ def cmd_bind(doc: str, st: dict) -> int:
     st["notified_modify_time"] = int(meta.get("last_modify_time") or 0)
     save_state(st)
     log(f"已绑定发布版本：{st['published']['at']}　{len(items)} 条　"
+        f"快照 {snap.name if snap else '（无）'}　"
         f"文档修改于 {ts_text(meta.get('last_modify_time'))}（{meta.get('last_modify_name')}）")
     return 0
 

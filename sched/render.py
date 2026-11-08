@@ -133,6 +133,7 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
     r = 4
     seq_no = 0
     body_first = True
+    last_dated_row = 0     # 最后一条「有日期」的记录，用来画日期段的封口双线
     fill_tbd = PatternFill("solid", fgColor=_rgb(colors["row_tbd"]))
     fill_new = PatternFill("solid", fgColor=_rgb(colors["row_new"]))
 
@@ -169,9 +170,20 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
                 elif it.status == "new":
                     c.fill = fill_new
             ws.row_dimensions[r].height = _row_height(it, cfg)
+            if it.info.day is not None:
+                last_dated_row = r
             is_first_of_day = False
             body_first = False
             r += 1
+
+    # ---- 日期段封口 ----
+    # 模板的规矩：换日那一行顶边双线，日期部分最后一条底边也双线收口；
+    # 后面的「时间待定」段单独一截，不再加双线。旧代码漏了收口这一笔。
+    if last_dated_row:
+        for ci in range(1, 9):
+            c = ws.cell(last_dated_row, ci)
+            b = c.border
+            c.border = Border(top=b.top, bottom=DOUBLE, left=b.left, right=b.right)
 
     # ---- 空表提示（下周还没人填时，别让人以为是程序坏了）----
     if not rows:

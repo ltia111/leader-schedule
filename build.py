@@ -529,6 +529,12 @@ def main() -> int:
         else:
             print("\n归档：已在配置里关闭，跳过")
 
+    # ---------- 标记已发布版本 ----------
+    # 出表会同步云端「汇总」Sheet，云文档的修改时间因此变化；
+    # 若只在这时发邮件才绑定，没发邮件的那些次就会被监测误判成同事的改动。
+    if produced:
+        bind_published()
+
     # ---------- 发邮件 + 推送到手机 ----------
     if (args.mail or args.mail_dry) and produced:
         if mail_and_notify(cfg, args, produced, default_title, tag, main_mon,
@@ -536,6 +542,20 @@ def main() -> int:
             return 0
         return 4
     return 0
+
+
+def bind_published() -> None:
+    """把刚生成的这一版记作「已发布版本」，作为改动监测的比对基线。"""
+    try:
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "watch.py"), "--bind"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        tail = (r.stdout or "").strip().splitlines()
+        if r.returncode == 0 and tail:
+            print("  " + tail[-1])
+        elif r.returncode != 0:
+            print(f"  [提醒] 发布版本标记失败：{(r.stderr or '').strip()[:120]}")
+    except Exception as e:                       # noqa: BLE001
+        print(f"  [提醒] 发布版本标记失败：{e}")
 
 
 def mail_and_notify(cfg: dict, args, produced: list, title: str, tag: str,
@@ -623,19 +643,8 @@ def mail_and_notify(cfg: dict, args, produced: list, title: str, tag: str,
         if not pr["ok"]:
             print("  [提醒] 没有一个推送通道成功，邮件本身已发出，结果只记在 logs/notify.log")
 
-    # 邮件发出去了，这一版就算"已发布版本"：记下文档时间戳，
-    # 之后谁再改云文档，改动监测（tools/watch.py）就能立刻发现并提醒。
-    try:
-        r = subprocess.run([sys.executable, str(ROOT / "tools" / "watch.py"), "--bind"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
-        tail = (r.stdout or "").strip().splitlines()
-        if r.returncode == 0 and tail:
-            print("  " + tail[-1])
-        elif r.returncode != 0:
-            print(f"  [提醒] 发布版本标记失败：{(r.stderr or '').strip()[:120]}")
-    except Exception as e:                       # noqa: BLE001
-        print(f"  [提醒] 发布版本标记失败：{e}")
-
+    # 这一版算"已发布版本"的绑定放在 main 里统一做（不管有没有发邮件），
+    # 否则不发邮件的出表会被改动监测误判成同事的改动。
     return True
 
 
