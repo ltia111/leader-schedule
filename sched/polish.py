@@ -104,9 +104,28 @@ def polish_text(text: str, cfg: dict | None = None) -> str:
     return out
 
 
+def fix_leader_and(text: str, cfg: dict | None = None) -> str:
+    """「范行长及风险板块相关人员」→「范行长 / 风险板块相关人员」。
+
+    老爸的习惯是参会人员一人一行，领导后面不跟「及」连着往下写。
+    只对 config.collision.leaders 里那几位领导生效——「三部门及投行部」
+    这种部门并列不动，那种他改的是「和」或者「、」，不是换行。
+    """
+    pcfg = _cfg(cfg or {})
+    if not text or not pcfg.get("split_leader_and", True):
+        return text
+    leaders = tuple(((cfg or {}).get("collision") or {}).get("leaders") or ())
+    out = str(text)
+    for name in leaders:
+        if name and f"{name}及" in out:
+            out = out.replace(f"{name}及", f"{name}\n")
+    return out
+
+
 def polish_people(text: str, cfg: dict | None = None) -> str:
-    """参会人员：部门去人名 + 称谓补全。"""
-    out = fix_dept_person(text, cfg)
+    """参会人员：领导后面拆行 + 部门去人名 + 称谓补全。"""
+    out = fix_leader_and(text, cfg)
+    out = fix_dept_person(out, cfg)
     out = fix_abbr(out, cfg)
     return out
 

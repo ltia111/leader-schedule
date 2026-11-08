@@ -158,7 +158,8 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
                 c = ws.cell(r, ci, val)
                 size = 8 if ci == 2 else 10
                 fnt_color = _rgb("000000")
-                if ci == 5 and ("待定" in str(val or "")):
+                if (ci == 5 and colors.get("place_tbd_red")
+                        and "待定" in str(val or "")):
                     fnt_color = _rgb(colors["text_red"])
                 c.font = Font(name="宋体", size=size, bold=True, color=fnt_color)
                 h_align, wrap, ind = BODY_ALIGN[ci]
@@ -254,15 +255,21 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
     ws.print_options.horizontalCentered = True
     ws.print_title_rows = "3:3"
 
-    # ---- 打开时的视图，与手工模板保持一致 ----
-    # 模板存的是 view="pageLayout"（页面布局）+ zoomScale=130。
-    # 不设的话打开会停在普通视图 100%，表头位置、纸张留白、显示比例都和模板不一样，
-    # 并排看就像换了个版式（实测表格宽度差 3.6%、表格顶部差一整条页面边距）。
+    # ---- 打开时的视图 ----
+    # 登记表：普通视图，从头到尾一条连续的表，不显示纸张分页（老爸 11-08 指定）。
+    # 打印版 / 李行长版：pageLayout（页面布局），因为要照打印效果核对。
     sv = ws.sheet_view
-    sv.view = "pageLayout"
-    sv.zoomScale = VIEW_ZOOM
-    sv.zoomScaleNormal = 100
-    sv.zoomScalePageLayoutView = VIEW_ZOOM
+    if str(page.get("view") or "pageLayout").lower() == "normal":
+        sv.view = None
+        z = int(page.get("zoom") or 115)
+        sv.zoomScale = z
+        sv.zoomScaleNormal = z
+        sv.zoomScalePageLayoutView = 100
+    else:
+        sv.view = "pageLayout"
+        sv.zoomScale = VIEW_ZOOM
+        sv.zoomScaleNormal = 100
+        sv.zoomScalePageLayoutView = VIEW_ZOOM
 
     # 模板没有冻结窗格，去掉以免多出一条冻结线
     # （页面布局视图本身就是整页可视，不需要锁表头）

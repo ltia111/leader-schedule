@@ -24,7 +24,7 @@ from pathlib import Path
 
 import openpyxl
 
-from sched import dedupe, polish, protect
+from sched import dedupe, learn, polish, protect
 from sched.core import (check_li, format_people, item_date, monday_of,
                         read_items, sort_items, split_by_week, tag_of_week,
                         validate, week_dates, week_range_label)
@@ -320,6 +320,26 @@ def main() -> int:
         print("  这几处称呼没有把握，原样留着，请你顺手看一眼：")
         for word, who in bare[:8]:
             print(f"    · {word}　（{who or '他人'}报送）")
+
+    # ---------- 套用学到的写法 ----------
+    # 老爸手改过、又说不出规则的，逐字记在 data/learn.json 里。
+    # 这里在润色之后套用——记的是润色后的样子，顺序不能反。
+    lrules = learn.load(cfg)
+    if (cfg.get("learn") or {}).get("enabled", True):
+        lactive = [r for r in lrules if r.get("enabled", True)]
+    else:
+        lactive = []
+    learned = learn.apply_items(items, lactive)
+    if learned:
+        print(f"\n按你以前的改法自动调整：{len(learned)} 处")
+        for it, rule in learned[:6]:
+            print(f"    · {learn.describe(rule)}")
+        if len(learned) > 6:
+            print(f"    …… 另有 {len(learned) - 6} 处")
+        try:
+            learn.save(lrules, cfg)               # 记下命中次数
+        except Exception:                          # noqa: BLE001
+            pass
 
     # ---------- 定周 + 切成本周 / 下周 ----------
     # 双源时不用 current_doc.json 的周，否则本地的本周会被判成"更远的周"

@@ -16,7 +16,8 @@
     "row_tbd": "FFF3CA",
     "row_new": "D9E1F4",
     "text_red": "FF0000",
-    "_说明": "row_tbd 是待定行的底色，按老爸 11-08 指定改为 FFF3CA（此前用过 FCF1CC、FFFF99）"
+    "place_tbd_red": false,
+    "_说明": "row_tbd 是待定行的底色，按老爸 11-08 指定为 FFF3CA；place_tbd_red 控制地点写「待定」时是否标红字，老爸 11-08 起改黑，置 false"
   },
   "layout": {
     "columns": {
@@ -156,10 +157,17 @@
     "_说明": "同一场会被多人分别报名的合并。ask=先列清单等确认，merge=直接合并，keep=都保留",
     "mode": "ask"
   },
+  "learn": {
+    "_说明": "从老爸手改的确定稿里学「原写法→新写法」，出表时自动套用。只记字面，不碰时间地点。",
+    "enabled": true,
+    "file": "data/learn.json"
+  },
   "page": {
     "登记表": {
       "orientation": "landscape",
       "fit": false,
+      "view": "normal",
+      "zoom": 115,
       "margin": [
         0.3543,
         0.3543,
