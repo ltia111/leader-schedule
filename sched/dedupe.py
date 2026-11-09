@@ -24,6 +24,16 @@ GENERIC = {
 
 RE_NOISE = re.compile(r"[^\u4e00-\u9fa5A-Za-z0-9]")
 
+# 标题开头的部门名：「风险部专题会」→「风险部」。
+# 用来拦一类必须拆开的情况：同一天、同一间会议室（李书记办公室），
+# 各部门轮流开自己的专题会。
+RE_DEPT_HEAD = re.compile(r"^([\u4e00-\u9fa5]{2,8}部)(?![门室])")
+
+
+def _dept_head(text: str) -> str:
+    m = RE_DEPT_HEAD.match(_bare(text))
+    return m.group(1) if m else ""
+
 
 def _norm_place(p: str) -> str:
     return re.sub(r"[\s\u3000]", "", p or "")
@@ -53,6 +63,13 @@ def _bare(text: str) -> str:
 def is_pair(a, b) -> bool:
     """两条事项是不是同一场会。"""
     if not _place_match(a.place, b.place):
+        return False
+    # 两边各自点名了不同的部门，就是两场会，不用再看关键词。
+    # 不加这条，「风险部专题会」和「公司部专题会」会因为地点同为「李书记办公室」、
+    # 又共有「部专」「题会」两个切片，被合成一条，真实事项就丢了
+    # ——2026-11-09 正是这么丢的「风险部专题会」。
+    da, db = _dept_head(a.text), _dept_head(b.text)
+    if da and db and da != db:
         return False
     ta, tb = _bare(a.text), _bare(b.text)
     if ta and tb and (ta in tb or tb in ta):
