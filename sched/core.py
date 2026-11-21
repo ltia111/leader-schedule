@@ -109,12 +109,24 @@ class TimeInfo:
     minutes: int = 999999                # 当日排序权重（分钟）
     kind: str = "unknown"                # allday/morning/afternoon/evening/clock/none
     tbd: bool = False                    # 时间待定
-    # 当日排序档位（老爸 11-08 定的规矩）：
-    #   0 全天 → 排这一天最上面
-    #   1 具体钟点 → 按时间先后
-    #   2 笼统时段（上午/下午/晚上）→ 全排在具体钟点之后
-    #   3 没写时间 → 排这一天最后
-    tier: int = 3
+    # 当日排序（老爸 11-09 修正）：
+    #   先按半天分段　0 全天 → 1 上午段 → 2 下午段 → 3 晚上段 → 9 没写时间
+    #   段内再分「具体/笼统」：vague=0 的按钟点先后排在前面，
+    #   vague=1（只写"上午""下午"）的垫在该段末尾。
+    # 旧算法拿"下午"当 14:00 用，导致 15:00 被顶到"下午"后面，
+    # 现在"下午"只落到时段末尾，不再抢占中间位置。
+    band: int = 9
+    vague: int = 1
+    tier: int = 3                        # 保留字段，已不参与排序
+
+
+def _band_of(minute: int) -> int:
+    """把一个钟点归到半天时段：上午段 / 下午段 / 晚上段。"""
+    if minute < 12 * 60:
+        return 1
+    if minute < 18 * 60:
+        return 2
+    return 3
 
 
 def parse_time(text: str, cfg_sort: dict) -> TimeInfo:
@@ -138,19 +150,25 @@ def parse_time(text: str, cfg_sort: dict) -> TimeInfo:
             clock_min = hh * 60 + mm
 
     if "全天" in s:
-        info.kind, info.minutes, info.tier = "allday", cfg_sort["allday"], 0
+        info.kind, info.minutes, info.tier = "allday", 0, 0
+        info.band, info.vague = 0, 0
     elif clock_min is not None:
         info.kind, info.minutes, info.tier = "clock", clock_min, 1
+        info.band, info.vague = _band_of(clock_min), 0
     elif "上午" in s:
-        info.kind, info.minutes, info.tier = "morning", cfg_sort["morning"], 2
+        info.kind, info.minutes, info.tier = "morning", 0, 2
+        info.band, info.vague = 1, 1
     elif "下午" in s:
-        info.kind, info.minutes, info.tier = "afternoon", cfg_sort["afternoon"], 2
+        info.kind, info.minutes, info.tier = "afternoon", 0, 2
+        info.band, info.vague = 2, 1
     elif "晚" in s:
-        info.kind, info.minutes, info.tier = "evening", cfg_sort["evening"], 2
+        info.kind, info.minutes, info.tier = "evening", 0, 2
+        info.band, info.vague = 3, 1
 
     if info.day is None:
-        info.minutes = cfg_sort["no_date"]
+        info.minutes = 999999
         info.tier = 3
+        info.band, info.vague = 9, 1
     if "时间待定" in s and not has_clock:
         info.tbd = True
     if info.day is None:
@@ -201,6 +219,9 @@ class Item:
     info: TimeInfo = field(default_factory=TimeInfo)
     issues: list = field(default_factory=list)
     top: int = 1                  # 0 = 置顶（行办会、党委会），1 = 正常按时间排
+    # 日期格写的是「下周」这种模糊写法时置 True：归到下周预告，时间仍显示待定。
+    # 老爸 2026-11-19：「拜访镇江市政府」是下周的事但还没定周几。
+    next_hint: bool = False
 
     def __post_init__(self):
         self.text = clean_text(self.text)
@@ -209,11 +230,13 @@ class Item:
 
     @property
     def sort_key(self):
-        # 先按当日的「代表时刻」排（全天=0、钟点=实际分钟、上午=540、下午=840），
-        # 同一时刻再按档位分开——这样「9:00」会排在「上午」前面，
-        # 但「上午」不会掉到「16:30」后面去。
+        # 当日排序：全天 → 上午段 → 下午段 → 晚上段 → 没写时间；
+        # 段内先按钟点先后排确定的事项，笼统的「上午/下午/晚上」垫在段尾。
+        # 老爸 11-09：「周三下午」要先把 13:30、14:00、15:00 排完，
+        # 再把没定钟点的「下午」放后面。
         d = self.info.day or (99, 99)
-        return (d[0], d[1], self.top, self.info.minutes, self.info.tier, self.seq)
+        return (d[0], d[1], self.top,
+                self.info.band, self.info.vague, self.info.minutes, self.seq)
 
 
 # 地点里出现这些词，说明还没定死
@@ -427,7 +450,12 @@ def split_by_week(items: list, mon: date, year: Optional[int] = None) -> tuple:
     for it in items:
         d = item_date(it, year)
         if d is None:
-            this_week.append(it)
+            # 日期写成「下周」这类模糊说法的，归到下周预告（时间仍显示待定）；
+            # 其余无日期的留在本周，它们本来就是要人工确认的。
+            if getattr(it, "next_hint", False):
+                next_week.append(it)
+            else:
+                this_week.append(it)
             continue
         delta = (d - mon).days
         if 0 <= delta <= 6:
@@ -439,11 +467,19 @@ def split_by_week(items: list, mon: date, year: Optional[int] = None) -> tuple:
     return this_week, next_week, far
 
 
-# ---------- 参会人员排版 ----------
+# ---------- 参加人员排版 ----------
 # 原表规律：第一行行领导，第二行起是部门/其他人。
-# 填报人常写成「李书记 机构部」挤在一行，这里统一拆成两行。
-LEADER_WORDS = ("班子全体成员", "班子成员", "行领导班子", "班子全体")
+# 填报人常写成「李智书记 机构部」挤在一行，这里统一拆成两行。
+# 2026-11-14 起行领导一律写「姓名+职务」（李智书记 / 王怀军副行长…），
+# 全名同时在 config.people.extra_leaders 里登记一份，兜住这里认不出的写法。
+LEADER_WORDS = ("班子全体成员", "班子成员", "行领导班子", "班子全体",
+                "全体行领导", "行领导")
 LEADER_NOT = {"分管行长", "各分管行长", "机构分管行长", "零售分管行长"}
+# 机构负责人的头衔不是「班子成员」（老爸 2026-11-15 指出）：
+# 「泰州分行行长」「扬州分行行长」和「科技金融部负责人」一样是中层，
+# 不能跟李智书记、秦正云副行长并排放在第一行。
+# 本行行领导一律写「姓名+职务」，不会带「分行/支行/总行/省行」这种机构前缀。
+INSTITUTION_WORDS = ("分行", "支行", "总行", "省行", "营业部")
 
 
 def is_leader(seg: str, extra=()) -> bool:
@@ -459,9 +495,15 @@ def is_leader(seg: str, extra=()) -> bool:
             return True
     if s in LEADER_NOT:
         return False
+    # 机构负责人（泰州分行行长、扬州分行行长、总行某部总经理）→ 中层，不算班子成员
+    for k in INSTITUTION_WORDS:
+        if k in s:
+            return False
     # 姓+职务：李书记 / 秦行长 / 李副行长 / 张纪委书记
+    # 2026-11-14 起填报统一写「姓名+职务」，如「王怀军副行长」（6 字），
+    # 所以长度上限从 6 放宽到 8，四字姓名的全称也认。
     for suf in ("书记", "行长"):
-        if s.endswith(suf) and 2 <= len(s) <= 6:
+        if s.endswith(suf) and 2 <= len(s) <= 8:
             return True
     return False
 

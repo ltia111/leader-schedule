@@ -1,6 +1,10 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+rem ---- 选解释器：优先用装了 openpyxl 的 venv，找不到再退回系统 python ----
+set "PY=python"
+if exist "%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe" set "PY=%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
+
 title 从云文档出表 + 发邮件
 
 echo ============================================================
@@ -14,7 +18,7 @@ echo.
 set DOC_ID=WDgpZLEjRwaG
 if not "%~1"=="" set DOC_ID=%~1
 
-python build.py --doc %DOC_ID% --mail --dedupe merge
+"%PY%" build.py --doc %DOC_ID% --mail --dedupe merge
 
 if errorlevel 1 (
     echo.

@@ -12,6 +12,13 @@
     notified_modify_time    最后一次已经提醒过的时间戳（避免同一次改动反复轰炸）
     快照文件                 已发布版本的内容（判断“改了哪几条”）
 
+        ↑ 以上是"已发布版本"这条线。另有一条**提醒基线**（st["remind"]）：
+        每发一次提醒邮件，就把当时的文档内容存成 snapshots/watch_*.json 并记进 state，
+        下一轮拿它当基线比。这样第二次提醒只会说"上次提醒之后又改了哪几条"，
+        不会把已经报过的那批再报一遍（老爸 11-11 要求）。
+        出表重新 bind 之后，published.modify_time 会超过 remind.modify_time，
+        提醒基线自动失效，重新从"已发布版本"算起。
+
 用法：
     python tools/watch.py --check          # 单次检测（计划任务调这个）
     python tools/watch.py --check --mail   # 检测到变化就发邮件
@@ -26,16 +33,17 @@ import argparse
 import json
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from sched import mailer, merge                              # noqa: E402
+from sched import dedupe, learn, mailer, merge, polish        # noqa: E402
 from sched import tcloud as tc                               # noqa: E402
-from sched.snapshot import compare                           # noqa: E402
+from sched.core import split_by_week                          # noqa: E402
+from sched.snapshot import compare, to_rec                   # noqa: E402
 
 STATE = ROOT / "data" / "watch_state.json"
 LOCK = ROOT / "data" / "watch.lock"
@@ -106,6 +114,51 @@ def doc_meta(doc: str) -> dict:
     return tc.call("tencent-docs", "manage.query_file_info", {"file_id": doc})
 
 
+def read_current(doc: str, st: dict) -> list:
+    """按 build.py 的同一套口径读云文档，只取「本周」那一段。
+
+    出表时会做三件改内容的事：文字润色 → 套用学到的写法 → 合并重复报名。
+    监控要是直接拿原始数据去比，天天都是假警报：
+      · 润色过的「条线周例会」vs 原表「召开条线周例会」→ 报"文字调整"
+      · 被并掉的 7 条重复报名 → 报"新增"
+    另外出表快照只存本周，同事提前填的下周预告不算本周改动，也要切掉。
+    两边口径对上了，差异才是真差异。
+    """
+    cfg = load_cfg()
+    year = int(cfg.get("year") or datetime.now().year)
+    cur, _warns, _stats = merge.read_doc(doc, year)
+    _count_call(st, 9)
+
+    mon = current_week_monday()
+    if mon:
+        cur, _next, _far = split_by_week(cur, mon, year)
+
+    polish.apply_all(cur, cfg)
+    lrules = learn.load(cfg)
+    lactive = ([r for r in lrules if r.get("enabled", True)]
+               if (cfg.get("learn") or {}).get("enabled", True) else [])
+    learn.apply_items(cur, lactive)
+
+    # 口径必须跟出表一致，否则会把自己并掉的重复报名当成别人的改动
+    dedupe.configure((cfg.get("people") or {}).get("extra_leaders"))
+    groups = dedupe.find_groups(cur)
+    if groups:
+        cur, _away = dedupe.apply_merge(cur, groups)
+    return cur
+
+
+def current_week_monday():
+    """当前这一周的周一，取自 data/current_doc.json 的 tag（20261109-20261115）。"""
+    try:
+        d = json.loads((ROOT / "data" / "current_doc.json").read_text(encoding="utf-8"))
+        tag = str(d.get("tag") or "")
+        if len(tag) >= 8 and tag[:8].isdigit():
+            return date(int(tag[:4]), int(tag[4:6]), int(tag[6:8]))
+    except (OSError, ValueError, json.JSONDecodeError):
+        pass
+    return None
+
+
 def ts_text(ms) -> str:
     try:
         v = int(ms)
@@ -120,12 +173,36 @@ def ts_text(ms) -> str:
 
 
 def latest_snapshot() -> Path | None:
-    """最近一次出表写下的快照（排除 __first 副本与 collect_ 快照）。"""
+    """最近一次出表写下的快照。
+
+    必须排除三类：`__first` 副本、`collect_` 汇总快照、`watch_` 提醒基线。
+    尤其 watch_ —— 提醒快照的 mtime 往往比出表快照新，混进来会让 build 出表后
+    绑定到一个"提醒时刻"的基线，把当天的表算成旧版。
+    """
     cands = [p for p in (ROOT / "snapshots").glob("*.json")
-             if "__first" not in p.name and not p.name.startswith("collect_")]
+             if "__first" not in p.name
+             and not p.name.startswith("collect_")
+             and not p.name.startswith("watch_")]
     if not cands:
         return None
     return max(cands, key=lambda p: p.stat().st_mtime)
+
+
+def save_watch_snapshot(cur: list, keep: int = 8) -> Path | None:
+    """把当前文档内容存成一份提醒基线快照。"""
+    if not cur:
+        return None
+    d = ROOT / "snapshots"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"watch_{datetime.now():%Y%m%d-%H%M%S}.json"
+    payload = {"kind": "watch", "at": f"{datetime.now():%Y-%m-%d %H:%M:%S}",
+               "count": len(cur), "items": [to_rec(it) for it in cur]}
+    p.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    # 只留最近几份，别无限堆积
+    olds = sorted(d.glob("watch_*.json"), key=lambda x: x.stat().st_mtime)
+    for old in olds[:-keep]:
+        old.unlink(missing_ok=True)
+    return p
 
 
 def find_published_snapshot(st: dict) -> Path | None:
@@ -136,6 +213,37 @@ def find_published_snapshot(st: dict) -> Path | None:
         if p.exists():
             return p
     return latest_snapshot()
+
+
+def find_baseline(st: dict) -> tuple[Path | None, dict]:
+    """这一轮该拿哪份快照当基线，返回 (快照路径, 记录)。
+
+    规则（老爸 11-11）：每发过一次提醒，基线就要推进到当时的文档内容，
+    下次只报"上次提醒之后"的新改动，不重复轰炸。
+    但出表重新 bind 之后，已发布版本比提醒基线还新，这时退回已发布版本算起。
+    """
+    pub = st.get("published") or {}
+    rem = st.get("remind") or {}
+    if (rem.get("snapshot")
+            and int(rem.get("modify_time") or 0) > int(pub.get("modify_time") or 0)):
+        p = ROOT / rem["snapshot"]
+        if p.exists():
+            return p, dict(rem, remind=True)
+    return find_published_snapshot(st), pub
+
+
+def mark_reported(st: dict, cur: list, modify_time: int) -> Path | None:
+    """把"这次已经提醒过的内容"存成新的提醒基线。"""
+    p = save_watch_snapshot(cur)
+    if not p:
+        return None
+    st["remind"] = {
+        "at": f"{datetime.now():%Y-%m-%d %H:%M:%S}",
+        "modify_time": int(modify_time or 0),
+        "snapshot": str(p.relative_to(ROOT)).replace("\\", "/"),
+        "count": len(cur),
+    }
+    return p
 
 
 def snapshot_items(path: Path | None) -> list:
@@ -155,12 +263,13 @@ def render_report(meta: dict, base_rec: dict, diff, cur: list) -> tuple[bool, st
     n_mod = len(diff.modified)
     n_del = len(diff.deleted)
     has = bool(n_new or n_mod or n_del)
+    label = "上次提醒" if base_rec.get("remind") else "已发布版本"
 
     head = [
         f"检测时间：{datetime.now():%Y-%m-%d %H:%M}",
         f"文档最后修改：{ts_text(meta.get('last_modify_time'))}"
         f"（{meta.get('last_modify_name') or '未知'}）",
-        f"对比基线：已发布版本 {base_rec.get('at') or '（未知）'}"
+        f"对比基线：{label} {base_rec.get('at') or '（未知）'}"
         f"，{base_rec.get('count') or diff.baseline_count} 条",
         f"当前文档：{len(cur)} 条",
         "",
@@ -168,7 +277,7 @@ def render_report(meta: dict, base_rec: dict, diff, cur: list) -> tuple[bool, st
     ]
     if not has:
         head.append("")
-        head.append("结论：文档被打开/编辑过，但内容与已发布版本一致（可能是格式改动或改了又撤消）。")
+        head.append(f"结论：文档被打开/编辑过，但内容与{label}一致（可能是格式改动或改了又撤消）。")
         return False, "\n".join(head)
 
     body = []
@@ -220,6 +329,7 @@ def cmd_bind(doc: str, st: dict) -> int:
         "count": len(items),
     }
     st["notified_modify_time"] = int(meta.get("last_modify_time") or 0)
+    st.pop("remind", None)          # 出了新表，提醒基线作废，重新从这一版算起
     save_state(st)
     log(f"已绑定发布版本：{st['published']['at']}　{len(items)} 条　"
         f"快照 {snap.name if snap else '（无）'}　"
@@ -230,21 +340,32 @@ def cmd_bind(doc: str, st: dict) -> int:
 def cmd_ack(doc: str, st: dict) -> int:
     meta = doc_meta(doc)
     _count_call(st)
-    st["notified_modify_time"] = int(meta.get("last_modify_time") or 0)
+    cur_ts = int(meta.get("last_modify_time") or 0)
+    # 光记时间戳不够：下次文档再变时，差异仍会跟旧基线算，把这次"已知"的改动又报一遍。
+    # 所以把当前内容也存成基线，彻底跳过这一批。
+    cur = read_current(doc, st)
+    p = mark_reported(st, cur, cur_ts)
+    st["notified_modify_time"] = cur_ts
     save_state(st)
     log(f"已把当前改动记为已知，不再提醒（文档修改于 "
-        f"{ts_text(meta.get('last_modify_time'))}）")
+        f"{ts_text(meta.get('last_modify_time'))}，{len(cur)} 条，"
+        f"基线 {p.name if p else '未存'}）")
     return 0
 
 
 def cmd_status(st: dict) -> int:
     pub = st.get("published") or {}
+    rem = st.get("remind") or {}
     s = st.get("stats") or {}
     print("文档　　：", st.get("doc") or "（未绑定）")
     print("已发布版本：", pub.get("at") or "（无，先跑 --bind）",
           f"｜{pub.get('count', 0)} 条",
           f"｜文档修改于 {ts_text(pub.get('modify_time'))}（{pub.get('by') or '未知'}）")
     print("快照文件　：", pub.get("snapshot") or "（无）")
+    fresh = int(rem.get("modify_time") or 0) > int(pub.get("modify_time") or 0)
+    print("提醒基线　：", (rem.get("at") or "（还没提醒过）"),
+          f"｜{rem.get('count', 0)} 条" if rem else "",
+          "｜（比已发布版本新，下轮以它为准）" if fresh else "")
     print("已提醒至　：", ts_text(st.get("notified_modify_time")))
     print("累计检查　：", s.get("checks", 0), "次　本月接口调用：", s.get("calls", 0), "次")
     print("上次检查　：", s.get("last_check") or "（还没跑过）")
@@ -256,10 +377,8 @@ def cmd_status(st: dict) -> int:
 def cmd_report(doc: str, st: dict) -> int:
     meta = doc_meta(doc)
     _count_call(st)
-    snap = find_published_snapshot(st)
-    base_rec = st.get("published") or {"at": str(snap.name if snap else ""), "count": 0}
-    cur, _warns, _stats = merge.read_doc(doc, int(load_cfg().get("year") or datetime.now().year))
-    _count_call(st, 9)
+    snap, base_rec = find_baseline(st)
+    cur = read_current(doc, st)
     diff = compare(snapshot_items(snap), cur, baseline_date=base_rec.get("at", ""))
     _has, text = render_report(meta, base_rec, diff, cur)
     print(text)
@@ -311,34 +430,45 @@ def cmd_check(doc: str, st: dict, want_mail: bool) -> int:
             return 0
 
         # 有变化，全量读一遍算差异
-        year = int(cfg.get("year") or datetime.now().year)
-        cur, _warns, _stats = merge.read_doc(doc, year)
-        _count_call(st, 9)
-        snap = find_published_snapshot(st)
-        diff = compare(snapshot_items(snap), cur, baseline_date=pub.get("at", ""))
-        has, text = render_report(meta, pub, diff, cur)
+        cur = read_current(doc, st)
+        snap, base_rec = find_baseline(st)
+        diff = compare(snapshot_items(snap), cur, baseline_date=base_rec.get("at", ""))
+        has, text = render_report(meta, base_rec, diff, cur)
 
-        st["notified_modify_time"] = cur_ts
-        save_state(st)
         log(f"检测到改动：新增 {len(diff.new_idx)}、修改 {len(diff.modified)}、"
             f"消失 {len(diff.deleted)}　（{ts_text(cur_ts)} {meta.get('last_modify_name')}）")
 
         if not has:
-            log("内容与已发布版本无实质差异，不发送提醒")
+            st["notified_modify_time"] = cur_ts
+            save_state(st)
+            log("内容与基线无实质差异，不发送提醒")
             return 0
 
+        sent = True          # 没开 --mail 时算"已记录"，同样推进基线
         if want_mail:
             # 提醒只发管理员自己，绝不抄送领导——这是内部预警，不是对外材料
             to = wcfg.get("mail_to") or (cfg.get("mail") or {}).get("to") or []
             if not to:
                 log("[警告] config 里没有收件人，跳过发信")
                 return 0
-            subject = f"【提醒】日程表有改动（{pub.get('at', '')[:10]} 之后）"
+            subject = f"【提醒】日程表有改动（{base_rec.get('at', '')[:10]} 之后）"
             res = mailer.send(to, subject, text)
-            log(f"提醒邮件：{'已发送' if res.get('ok') else '失败'}　{res.get('msg')}　"
+            sent = bool(res.get("ok"))
+            log(f"提醒邮件：{'已发送' if sent else '失败'}　{res.get('msg')}　"
                 f"收件人 {'、'.join(to)}")
         else:
             log("（未加 --mail，只记录不发送）")
+
+        if sent:
+            # 关键：发完就把"现在这个样子"记成新基线，下次只报这之后的改动。
+            # 不推进的话，同一批改动会被下一次检测原样再报一遍。
+            p = mark_reported(st, cur, cur_ts)
+            st["notified_modify_time"] = cur_ts
+            log(f"提醒基线已推进：{p.name if p else '（无）'}　{len(cur)} 条")
+        else:
+            # 邮件没发出去，别推进基线，下一轮还会再试
+            log("邮件未发出，基线保持不变，下一轮重试")
+        save_state(st)
         return 0
     finally:
         LOCK.unlink(missing_ok=True)

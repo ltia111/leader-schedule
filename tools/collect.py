@@ -207,7 +207,7 @@ def find_collisions(data: dict[str, dict], leaders: list[str]) -> list[str]:
     buckets: dict[tuple, list[tuple[str, str]]] = {}
     for person, info in data.items():
         hmap = info["hmap"]
-        ci = hmap.get("参会人员")
+        ci = hmap.get("参加人员") if hmap.get("参加人员") is not None else hmap.get("参会人员")
         di = hmap.get("日期")
         ti = hmap.get(C_TEXT)
         if ci is None or di is None or ti is None:

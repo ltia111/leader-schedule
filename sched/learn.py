@@ -26,7 +26,7 @@ DEFAULT_FILE = "data/learn.json"
 
 # 能学的字段。place（地点）和 time 不进——那是事实，不能因为改过一次就固化
 FIELDS = ("text", "people", "material", "remark")
-LABELS = {"text": "事项", "people": "参会人员", "material": "材料准备",
+LABELS = {"text": "事项", "people": "参加人员", "material": "材料准备",
           "remark": "备注"}
 
 RE_DAY = re.compile(r"(\d{1,2})\s*月\s*(\d{1,2})\s*日")

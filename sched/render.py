@@ -17,6 +17,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
 from .core import Item, group_by_day, is_confirmed, week_label
+from .merge import C_PEOPLE
 
 THIN = Side(style="thin", color="FF000000")
 DOUBLE = Side(style="double", color="FF000000")
@@ -124,7 +125,8 @@ def _paint(ws, items: list, note: str, meta: dict, mode: str, cfg: dict,
     ws.row_dimensions[2].height = layout["height_subtitle"]
 
     # ---- 表头 ----
-    headers = ["序号", "事项", "", "时间", "地点", "参会人员", "材料准备", "备注"]
+    # 表头用 merge.C_PEOPLE，跟云文档填报表保持同一个词（2026-11-14 起叫「参加人员」）
+    headers = ["序号", "事项", "", "时间", "地点", C_PEOPLE, "材料准备", "备注"]
     hfill = PatternFill("solid", fgColor=_rgb(colors["header_bg"]))
     hfont = Font(name="宋体", size=11, bold=True, color=_rgb(colors["header_fg"]))
     for i, h in enumerate(headers, 1):

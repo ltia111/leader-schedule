@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Optional
 
 FIELDS = ("text", "time", "place", "people", "material", "remark")
-LABEL = {"time": "时间", "place": "地点", "people": "参会人员",
+LABEL = {"time": "时间", "place": "地点", "people": "参加人员",
          "material": "材料准备", "remark": "备注", "li": "● 标记"}
 
 

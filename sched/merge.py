@@ -22,8 +22,12 @@ from .core import Item, TimeInfo, is_confirmed, parse_time
 
 # 填报 Sheet 的列名（按名取，不按位置）
 C_DATE, C_TIME, C_TEXT = "日期", "时间", "事项"
-C_PLACE, C_PEOPLE, C_MATERIAL = "地点", "参会人员", "材料准备"
+# 表头 2026-11-14 起统一叫「参加人员」（原「参会人员」）。旧表还要能读，
+# 所以下面 ALIAS 里留一份旧写法，读取时两种都认。
+C_PLACE, C_PEOPLE, C_MATERIAL = "地点", "参加人员", "材料准备"
 C_TBD, C_REMARK = "待定", "备注"
+# 表头别名：左边是现行写法，右边是历史写法（只用于读取，写出永远用现行写法）
+HEAD_ALIAS = {C_PEOPLE: ("参会人员",)}
 # 「领导是否参加」这一列的名字可配（各单位叫法不同），默认沿用「李行长参加」
 DEFAULT_LEADER_COL = "李行长参加"
 C_LI = DEFAULT_LEADER_COL
@@ -38,7 +42,7 @@ def fill_fields(leader_col: str = DEFAULT_LEADER_COL) -> list[str]:
 
 FILL_FIELDS = fill_fields()
 
-SUM_HEAD = ["序号", "●", "事项", "时间", "地点", "参会人员", "材料准备", "备注", "填报人"]
+SUM_HEAD = ["序号", "●", "事项", "时间", "地点", "参加人员", "材料准备", "备注", "填报人"]
 
 CN_WEEK = "一二三四五六日"
 RE_D_CN = re.compile(r"(\d{1,2})\s*月\s*(\d{1,2})\s*日?")
@@ -87,18 +91,18 @@ def parse_date(text: str) -> Optional[tuple[int, int]]:
     return None
 
 
-LI_KEYS = ("李书记", "班子全体", "班子成员", "李行长")
+LI_KEYS = ("李智", "李书记", "班子全体", "班子成员", "李行长")
 
 
 def judge_li(people: str, remark: str = "", manual: str = "",
              keys: Optional[tuple | list] = None) -> tuple[bool, str]:
     """判定领导是否参加，返回 (是否参加, 判定依据)。
 
-    规则：参会人员 或 备注 里出现关键词（默认「李书记」「班子全体」等）即参加。
-    备注也要看——有的事项领导只出席其中一段，会写在备注里（如"李书记参加午餐餐叙"）。
+    规则：参加人员 或 备注 里出现关键词（默认「李智」「班子全体」等）即参加。
+    备注也要看——有的事项领导只出席其中一段，会写在备注里（如"李智书记参加午餐餐叙"）。
     三级优先：
       1. 「领导参加」列手工填了 是/否 → 以手工为准
-      2. 参会人员 或 备注 命中关键词 → 参加
+      2. 参加人员 或 备注 命中关键词 → 参加
       3. 其余 → 不参加
     """
     m = (manual or "").strip()
@@ -109,10 +113,10 @@ def judge_li(people: str, remark: str = "", manual: str = "",
     ks = tuple(keys) if keys else LI_KEYS
     ppl = str(people or "")
     rem = str(remark or "")
-    # 参会人员和备注都要看：备注常写"李书记参加午餐餐叙"这类半程出席
+    # 参加人员和备注都要看：备注常写"李智书记参加午餐餐叙"这类半程出席
     for k in ks:
         if k and k in ppl:
-            return True, f"参会人员含「{k}」"
+            return True, f"参加人员含「{k}」"
     for k in ks:
         if k and k in rem:
             return True, f"备注含「{k}」"
@@ -163,7 +167,10 @@ def _week_of(month: int, day: int, year: int) -> str:
 
 
 def _header_map(row: list[str], fields: Optional[list[str]] = None) -> dict[str, int]:
-    """按表头名定位列。支持前缀，所以「李行长参加(留空自动)」也能认。"""
+    """按表头名定位列。支持前缀，所以「李行长参加(留空自动)」也能认。
+
+    表头改过名的（如「参会人员」→「参加人员」）靠 HEAD_ALIAS 兜住旧表。
+    """
     flds = fields or FILL_FIELDS
     m: dict[str, int] = {}
     for i, v in enumerate(row):
@@ -173,7 +180,8 @@ def _header_map(row: list[str], fields: Optional[list[str]] = None) -> dict[str,
         for f in flds:
             if f in m:
                 continue
-            if v == f or v.startswith(f):
+            names = (f,) + tuple(HEAD_ALIAS.get(f) or ())
+            if any(v == n or v.startswith(n) for n in names):
                 m[f] = i
     return m
 
@@ -232,15 +240,21 @@ def read_doc(file_id: str, year: int, sum_name: str = "汇总",
             # 示例行：备注里带"示例"就跳过，填报人不用手动删
             if "示例" in cell(C_REMARK):
                 continue
-            d = parse_date(cell(C_DATE))
+            raw_date = cell(C_DATE)
+            d = parse_date(raw_date)
             t = norm_time(cell(C_TIME))
             tbd = cell(C_TBD) in ("是", "Y", "y", "√", "待定")
             # 同事常把"待定"直接写在时间列里而忘了勾选待定列，
             # 这种情况同样按待定处理，否则会被体检拦下来要求返工。
             if not tbd and "待定" in (cell(C_TIME) or ""):
                 tbd = True
+            next_hint = False
             if d is None:
                 day_txt, tbd = "时间待定", True
+                # 日期格写「下周」「下星期」的：归到下周预告，时间仍显示待定。
+                # 老爸 2026-11-19：「拜访镇江市政府」是下周的事但还没定周几。
+                if "下周" in raw_date or "下星期" in raw_date or "下个星期" in raw_date:
+                    next_hint = True
             else:
                 mo, dd = d
                 if mo == 0:  # 只写了"5日"，按本周推断月份，交给调用方后处理
@@ -266,6 +280,7 @@ def read_doc(file_id: str, year: int, sum_name: str = "汇总",
                 remark=cell(C_REMARK),
                 status="tbd" if tbd else "normal",
                 src_row=ri,
+                next_hint=next_hint,
             )
             it.info = parse_time(time_raw, _SORT_CFG)
             it.info.tbd = it.info.tbd or tbd

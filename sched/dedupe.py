@@ -29,6 +29,23 @@ RE_NOISE = re.compile(r"[^\u4e00-\u9fa5A-Za-z0-9]")
 # 各部门轮流开自己的专题会。
 RE_DEPT_HEAD = re.compile(r"^([\u4e00-\u9fa5]{2,8}部)(?![门室])")
 
+# 行领导姓名。默认值只是兜底，build/watch 会用 config.people.extra_leaders 覆盖。
+# 用途见 is_pair 里的「两边点到不同行领导」判据。
+DEFAULT_LEADERS = ("李智", "王怀军", "范力", "孙辉", "孙晖", "秦正云")
+_LEADERS = DEFAULT_LEADERS
+
+
+def configure(leaders=None) -> None:
+    """注入行领导名单（config.people.extra_leaders）。空则退回内置默认。"""
+    global _LEADERS
+    names = tuple(n for n in (leaders or ()) if n)
+    _LEADERS = names or DEFAULT_LEADERS
+
+
+def _leaders_in(people: str) -> set:
+    s = people or ""
+    return {n for n in _LEADERS if n in s}
+
 
 def _dept_head(text: str) -> str:
     m = RE_DEPT_HEAD.match(_bare(text))
@@ -60,10 +77,50 @@ def _bare(text: str) -> str:
     return RE_NOISE.sub("", text or "")
 
 
+def _clock_range(txt: str):
+    """从时间原文里取钟点区间（分钟）。'14:30-16:30' -> (870, 990)。"""
+    clocks = re.findall(r"(\d{1,2})[:：](\d{2})", txt or "")
+    if not clocks:
+        return None
+    mins = [int(h) * 60 + int(m) for h, m in clocks]
+    return (min(mins), max(mins))
+
+
+def _different_slot(a, b) -> bool:
+    """同一天里，时段明显不同的就是两场会，不合并。
+
+    2026-11-14 踩的坑：黄盛胜 11-18 填了「上午 拜访泰州市委市政府」和
+    「下午 拜访泰州人行、监管」，两条地点都写「泰州」、标题都有「拜访泰州」，
+    被判成重复报名，下午那场直接从表里消失了。
+    上下午跑两个地方是正常行程，不是重复。
+    """
+    ba = getattr(a.info, "band", 9)
+    bb = getattr(b.info, "band", 9)
+    if ba in (1, 2, 3) and bb in (1, 2, 3) and ba != bb:
+        return True                       # 上午 vs 下午/晚上
+    ra, rb = _clock_range(a.time_raw), _clock_range(b.time_raw)
+    if ra and rb and (ra[1] < rb[0] or rb[1] < ra[0]):
+        return True                       # 两边都精确到钟点，且首尾不重叠
+    return False
+
+
 def is_pair(a, b) -> bool:
     """两条事项是不是同一场会。"""
-    if not _place_match(a.place, b.place):
+    ta, tb = _bare(a.text), _bare(b.text)
+    # 标题一个字不差（同一天内）就是同一场会，地点缺一头也不能否决。
+    # 2026-11-19 踩过：张哲华报「总行11月经营形势分析会」（16楼多功能厅，全体班子成员），
+    # 朱曲隽报同名会（地点空，孙辉副行长+金市条线）—— 老爸确认是一个会，
+    # 但 _place_match 见一方地点为空就直接 False，漏并了。
+    # 只在标题完全相同这个强信号下放行，别的一律还按地点判。
+    same_title = bool(ta) and ta == tb
+    if not same_title and not _place_match(a.place, b.place):
         return False
+    if _different_slot(a, b):
+        return False
+    # 强信号：标题一个字不差（同一天已由 find_groups 保证）→ 就是同一场会，
+    # 后面的软判据都不再看。11-19 老爸确认「总行11月经营形势分析会」两条是一个会。
+    if same_title:
+        return True
     # 两边各自点名了不同的部门，就是两场会，不用再看关键词。
     # 不加这条，「风险部专题会」和「公司部专题会」会因为地点同为「李书记办公室」、
     # 又共有「部专」「题会」两个切片，被合成一条，真实事项就丢了
@@ -71,7 +128,15 @@ def is_pair(a, b) -> bool:
     da, db = _dept_head(a.text), _dept_head(b.text)
     if da and db and da != db:
         return False
-    ta, tb = _bare(a.text), _bare(b.text)
+    # 两边各自点到了**不同的**行领导，就是两场会。
+    # 2026-11-21 踩过：刘涛报「总行2026年年终决算工作会议」（王怀军副行长）、
+    # 朱曲隽报「总行2026年度金融市场业务主管行长培训」（孙辉副行长），
+    # 同一天、地点一头写「待定」一头写「总行」（_place_match 放行）、
+    # 标题共用「总行」「2026」两个切片 —— 被并成一条，孙辉那场直接从表里消失。
+    # 参会领导都对不上，绝不可能是同一场会。
+    la, lb = _leaders_in(a.people), _leaders_in(b.people)
+    if la and lb and not (la & lb):
+        return False
     if ta and tb and (ta in tb or tb in ta):
         return True                       # 一条标题把另一条整个包住了
     return len(_grams(a.text) & _grams(b.text)) >= 2

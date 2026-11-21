@@ -55,6 +55,34 @@ def doc_title(mon: date) -> str:
         return f"{name}（{tag_of(mon)}）"
 
 
+def update_guide(file_id: str, sheets: list[dict], target: date) -> str | None:
+    """把「填写说明」里的本周日期改成新的一周。
+
+    说明表里写着「本周：11月9日（周一）— 11月15日（周日）」和示例「填 11-09」，
+    翻页后不改就成了错的指引，同事照着填会把日期写到上周去。
+    """
+    import re
+    sid = next((s["sheet_id"] for s in sheets if s["sheet_name"] == "填写说明"), None)
+    if not sid:
+        return None
+    mon, sun = target, target + timedelta(days=6)
+    span = f"本周：{mon.month}月{mon.day}日（周一）— {sun.month}月{sun.day}日（周日）"
+    sample = f"填 {mon:%m-%d} 或 {mon.month}月{mon.day}日 都行"
+    changed = 0
+    rows = tc.read_range(file_id, sid, 0, 0, 40, 2)
+    for i, row in enumerate(rows):
+        for j, v in enumerate(row):
+            s = str(v or "")
+            if not s:
+                continue
+            new = re.sub(r"本周：\d+月\d+日（周一）[—–-]+\s*\d+月\d+日（周日）", span, s)
+            new = re.sub(r"填 \d{1,2}-\d{1,2} 或 \d{1,2}月\d{1,2}日 都行", sample, new)
+            if new != s:
+                tc.write_cell(file_id, sid, i, j, new)
+                changed += 1
+    return span if changed else None
+
+
 def current_week(file_id: str) -> date | None:
     """从 data/current_doc.json 读当前主周。"""
     p = ROOT / "data" / "current_doc.json"
@@ -155,6 +183,18 @@ def main() -> int:
                     real = None
                 # 日期解析不出来但有内容 -> 保守保留，宁可留着让人自己删
                 if real is None or real >= target:
+                    # 「下周」是相对说法：翻页之后新的一周自己就是「本周」。
+                    # 不改写的话，下次解析又把「下周」往后推一周，
+                    # 本该落在这周的事项会跑进下周预告里（2026-11-20 踩过）。
+                    # 只改整格就是「下周/下星期/下个星期」的，像「下周一」这种
+                    # 带具体星期的怕丢信息，原样留着，只提示。
+                    if real is None and di < len(vals):
+                        rv = (vals[di] or "").strip()
+                        if rv in ("下周", "下星期", "下个星期"):
+                            vals = list(vals)
+                            vals[di] = "本周"
+                        elif rv.startswith(("下周", "下星期", "下个星期")):
+                            print(f"    [提示] {name} 「{rv}」翻页后可能错位，请人工核对该行日期")
                     keep.append(vals)
                 else:
                     drop.append((ri, vals))
@@ -215,6 +255,14 @@ def main() -> int:
             print(f"  {sum_name:<8} 已清空，等重新出表填充")
 
     save_current_week(file_id, target, sorted(people))
+
+    # 填写说明里的「本周：X月X日—Y月Y日」要跟着改，否则同事照着旧日期填
+    try:
+        span = update_guide(file_id, sheets, target)
+        if span:
+            print(f"\n填写说明已更新：{span}")
+    except Exception as e:  # noqa: BLE001
+        print(f"\n[提醒] 填写说明更新失败（不影响填报）：{e}")
 
     # 文档标题跟着周次改名，免得文件名长期停在旧周、同事搞不清该填哪周
     try:

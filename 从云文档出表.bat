@@ -1,6 +1,10 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+rem ---- 选解释器：优先用装了 openpyxl 的 venv，找不到再退回系统 python ----
+set "PY=python"
+if exist "%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe" set "PY=%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
+
 title 从腾讯文档生成日程表
 
 echo ============================================================
@@ -18,7 +22,7 @@ set SNAP=
 echo 文档：%DOC_ID%
 echo.
 
-python build.py --doc %DOC_ID% --no-backup %SNAP% --dedupe merge
+"%PY%" build.py --doc %DOC_ID% --no-backup %SNAP% --dedupe merge
 
 if errorlevel 1 (
     echo.

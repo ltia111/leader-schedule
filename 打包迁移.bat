@@ -1,6 +1,10 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+rem ---- 选解释器：优先用装了 openpyxl 的 venv，找不到再退回系统 python ----
+set "PY=python"
+if exist "%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe" set "PY=%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
+
 title 打包迁移（换机器前跑这个）
 echo.
 echo  ============================================================
@@ -18,7 +22,7 @@ echo.
 echo   不会打包：
 echo     - __pycache__、临时文件、日志
 echo.
-python tools\pack_migrate.py %*
+"%PY%" tools\pack_migrate.py %*
 set RC=%errorlevel%
 echo.
 if %RC%==0 (

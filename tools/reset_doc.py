@@ -28,7 +28,7 @@ from sched.merge import FILL_FIELDS, _header_map  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 NCOLS = len(FILL_FIELDS)
 MAX_SCAN = 300
-SUM_HEAD = ["序号", "●", "事项", "时间", "地点", "参会人员",
+SUM_HEAD = ["序号", "●", "事项", "时间", "地点", "参加人员",
             "材料准备", "备注", "填报人"]
 
 

@@ -24,46 +24,16 @@ from pathlib import Path
 
 import openpyxl
 
-from sched import dedupe, learn, polish, protect
+from sched import bulletin, dedupe, learn, longterm, polish, protect
 from sched.core import (check_li, format_people, item_date, monday_of,
                         read_items, sort_items, split_by_week, tag_of_week,
                         validate, week_dates, week_range_label)
 from sched.render import build, take_notes
 from sched.snapshot import (apply_diff, archive_dir, compare, latest_baseline,
                             save_snapshot, snapshot_dir)
+from sched.xlsxio import save_xlsx
 
 ROOT = Path(__file__).resolve().parent
-
-
-def save_xlsx(wb, path: Path, retries: int = 4, delay: float = 0.5) -> bool:
-    """稳妥落盘：先写同目录临时文件，再原子替换；被短暂占用时自动重试。
-
-    直接 save() 覆盖目标文件有两个毛病：
-      1. 目标被任何程序（Excel/WPS/预览面板/杀软扫描）以独占方式打开就整条失败；
-      2. 写到一半崩了会留下半截坏文件。
-    先写临时文件再 os.replace，目标本身不会被写坏；占用若只是瞬时的，
-    重试几次就过去了，不必手动关软件。
-    """
-    path = Path(path)
-    tmp = path.with_name(f".{path.stem}.saving.xlsx")
-    try:
-        wb.save(tmp)
-    except PermissionError:
-        return False
-
-    for i in range(retries + 1):
-        try:
-            os.replace(tmp, path)
-            return True
-        except PermissionError:
-            if i == retries:
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
-                return False
-            time.sleep(delay)
-    return False
 
 
 def modes_of(cfg: dict) -> list:
@@ -225,6 +195,9 @@ def main() -> int:
                     help="本周首版：不与历史比较，整表不标浅蓝，并把它作为后续比较基准")
     ap.add_argument("--no-next", action="store_true", help="不生成「下周预告」工作表")
     ap.add_argument("--out", help="输出目录（默认用配置里的 output）")
+    ap.add_argument("--bulletin", action="store_true",
+                    help="只出「邮件版」：发给各部门正副总经理、二级分行行长的发布版。"
+                         "不动三份主表，也不改快照与已发布版本")
     ap.add_argument("--mail", action="store_true", help="出表后把结果邮件发给收件人，并推送到手机")
     ap.add_argument("--mail-to", action="append", metavar="邮箱",
                     help="临时指定收件人（可重复，覆盖配置里的 to）")
@@ -234,7 +207,11 @@ def main() -> int:
     ap.add_argument("--dedupe", choices=["ask", "merge", "keep"],
                     help="同一场会被多人报名时怎么办：ask=列清单等确认（默认），"
                          "merge=按信息最全的一条合并，keep=都保留")
+    ap.add_argument("--no-longterm", action="store_true",
+                    help="不读写远期事项库（data/longterm.json）")
     args = ap.parse_args()
+
+    _lt_on = not args.no_longterm
 
     cfg = load_cfg()
     # 置顶关键词：行办会、党委会这类全体会议不按时间排，放当天第一条
@@ -349,19 +326,47 @@ def main() -> int:
     tag = tag_of_week(main_mon)
     next_tag = tag_of_week(next_mon)
 
+    # ---------- 远期事项库：把落在「本周+下周」窗口里的条目补回来 ----------
+    # 老爸 11-18：「以后这种日期较远的项目都帮我记录下来，然后接续填报到
+    # 后面的每周记录中去。」补的时候跟云文档现有条目按（日期+标题）去重，
+    # 云文档里有就以云文档为准 —— 库只兜底，不会重复出行。
+    _lt_back: list = []
+    if _lt_on:
+        _lt_src = local_items if (use_local and doc_id) else items
+        _lt_back = longterm.augment(_lt_src, main_mon, cfg, year)
+        if _lt_back:
+            print(f"\n[远期库] 带入 {len(_lt_back)} 条（日期落在本周/下周）：")
+            for it in _lt_back:
+                print(f"  + {item_date(it, year)}  {it.text[:26]}")
+
     if use_local and doc_id:
         # 双源：本地出本周，云文档的内容一律当「下周预告」
         # （云文档里写的日期可能跨到再下一周，那也是预告，不该丢）
+        local_items = local_items + _lt_back
         main_items, local_next, far_items = split_by_week(local_items, main_mon, year)
         next_items = sort_items(local_next + doc_items)
     else:
+        items = items + _lt_back
         main_items, next_items, far_items = split_by_week(items, main_mon, year)
+
+    # ---------- 远期事项库：把更远的存起来，等它落到本周/下周再补 ----------
+    # 老爸 11-18：年底的论坛、大会这种日期远的项目要「接续填报」，
+    # 不能因为这一版看不见就丢掉。
+    if _lt_on and far_items:
+        far_fresh = longterm.absorb(far_items, year)
+        longterm.prune()
+        if far_fresh:
+            print(f"\n[远期库] 记事 {len(far_fresh)} 条（日期还远，到那周自动补进表）：")
+            for r in far_fresh:
+                print(f"  · {r['date']}  {r['text'][:26]}")
 
     # ---------- 同一场会被多人分别报名 ----------
     # 默认只列清单不合并，等老爸定；--dedupe merge 才真合并，keep 就都留着。
     dcfg = cfg.get("dedupe") or {}
     dmode = (args.dedupe or dcfg.get("mode") or "ask").lower()
     merged_away: list = []
+    # 行领导名单喂给 dedupe：「两边点到不同行领导 → 不是同一场会」要用它。
+    dedupe.configure((cfg.get("people") or {}).get("extra_leaders"))
     groups = dedupe.find_groups(main_items) if main_items else []
     if groups and dmode != "keep":
         total = sum(len(g) for g in groups)
@@ -402,11 +407,17 @@ def main() -> int:
     print(f"日期：{week_dates(main_items, year)}")
     print(f"下周 {next_tag}：{len(next_items)} 条（预告，来自提前填报）")
     if far_items:
-        print(f"\n[提醒] 另有 {len(far_items)} 条落在更远的周，未进入任何工作表：")
+        if _lt_on:
+            print(f"\n[远期] 另有 {len(far_items)} 条日期还远，已记入远期库，到那一周自动补进表：")
+        else:
+            print(f"\n[提醒] 另有 {len(far_items)} 条落在更远的周，未进入任何工作表：")
         for it in far_items[:6]:
             d = item_date(it, year)
             print(f"  · {d}  {it.text[:26]}")
-        print("       如果这些确实是要预告的，请把日期改到下周范围内。")
+        if _lt_on:
+            print("       要提前上会就把日期改到本周/下周；不改也不怕丢，到点自动带出来。")
+        else:
+            print("       如果这些确实是要预告的，请把日期改到下周范围内。")
 
     if not main_items:
         print(f"\n[提醒] 本周 {tag} 没有任何事项，主表会是空表。")
@@ -414,11 +425,11 @@ def main() -> int:
     # 把 ● 的判定依据列出来（只有云文档自动判定的才有依据，本地表的 ● 是原表带的）
     lis = [it for it in main_items if it.li]
     if doc_id and not use_local and lis:
-        print("\n● 判定明细（留空按参会人员自动判断）：")
+        print("\n● 判定明细（留空按参加人员自动判断）：")
         for it in lis:
             print(f"  · {it.text[:28]:30s} ← {getattr(it, 'li_why', '') or '—'}")
 
-    # ---------- 参会人员排版：行领导独立首行，其余部门逐行 ----------
+    # ---------- 参加人员排版：行领导独立首行，其余部门逐行 ----------
     if ppl_cfg.get("format", True):
         extra_leaders = tuple(ppl_cfg.get("extra_leaders", []))
         fixed = 0
@@ -428,7 +439,7 @@ def main() -> int:
                 it.people = new
                 fixed += 1
         if fixed:
-            print(f"参会人员排版：整理 {fixed} 条（领导独立成首行）")
+            print(f"参加人员排版：整理 {fixed} 条（领导独立成首行）")
 
     # ---------- 与基线对比，识别新增（只比本周，下周是预告不参与） ----------
     snap_cfg = cfg.get("snapshot", {})
@@ -528,6 +539,13 @@ def main() -> int:
         shutil.copy2(src, dst)
         print(f"备份：{dst.name}")
 
+    # ---------- 邮件版（发布版）：手动触发，只出这一份 ----------
+    # 老爸 2026-11-21 定：每周一上午、每周三下午发给各部门正副总经理和
+    # 二级分行行长。三份主表一个字节都不动，也不碰快照和「已发布版本」，
+    # 免得上午出一份邮件版，下午正常出表时基线被顶掉。
+    if args.bulletin:
+        return make_bulletin(cfg, main_items, main_mon, today, tag, out_dir, diff)
+
     # ---------- 出表：本周为主表，下周追加一张 ----------
     next_note = cfg.get("doc", {}).get("note_next") or note
     extra = []
@@ -617,6 +635,45 @@ def main() -> int:
                            main_items, li_items, leader_label, dry=args.mail_dry):
             return 0
         return 4
+    return 0
+
+
+def make_bulletin(cfg: dict, items: list, mon: date, today: date,
+                  tag: str, out_dir: Path, diff=None) -> int:
+    """生成「邮件版」：发给各部门正副总经理、二级分行行长的发布版。
+
+    只读不写：不存快照、不绑发布版本、不归档，三份主表也不重出。
+    """
+    bcfg = cfg.get("bulletin") or {}
+    # 只把「真新增」标蓝；有 diff 就按它的 new_idx，没有就交给 status
+    new_ids = ({id(items[j]) for j in diff.new_idx if 0 <= j < len(items)}
+               if diff is not None else None)
+    lines = bulletin.build_lines(items, cfg, new_ids=new_ids)
+    if not lines:
+        print("\n[邮件版] 本周还没有带日期的安排，暂时出不了。")
+        return 0
+
+    name = (bcfg.get("name")
+            or "南京分行行领导日程表（{tag}）-邮件版.xlsx").format(tag=tag)
+    path = out_dir / name
+    span = bulletin.span_text(mon)
+    note = bcfg.get("source_note") or (
+        f"来源：{today.month}月{today.day}日登记表。"
+        "事项和参与信息按原表整理；材料准备及备注未纳入此发布版。")
+    title = bcfg.get("title") or bulletin.DEFAULT_TITLE
+
+    n = bulletin.render(lines, span=span, source_note=note, path=path,
+                        year=mon.year, title=title, subtitle=span)
+    days = len({ln.day for ln in lines if ln.day})
+    leaders = len({ln.leader for ln in lines})
+    print(f"\n[邮件版] {span}")
+    print(f"  本周事项 {len(items)} 条 → 按行领导展开 {n} 条安排，"
+          f"{days} 天、{leaders} 位行领导")
+    tbd = sum(1 for ln in lines if ln.tbd)
+    new = sum(1 for ln in lines if ln.new)
+    print(f"  待定（淡黄）{tbd} 条　新增（淡蓝）{new} 条")
+    print(f"生成：{name}")
+    print(f"  位置：{path}")
     return 0
 
 

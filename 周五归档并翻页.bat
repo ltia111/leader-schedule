@@ -1,6 +1,10 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+rem ---- 选解释器：优先用装了 openpyxl 的 venv，找不到再退回系统 python ----
+set "PY=python"
+if exist "%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe" set "PY=%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
+
 title 周五收尾：归档本周 + 翻页到下周
 
 echo ============================================================
@@ -18,7 +22,7 @@ if not "%~1"=="" set DOC_ID=%~1
 echo [第一步] 出本周最终版并归档
 echo.
 rem 想顺便发邮件，把下面这行的 --archive 改成 --archive --mail
-python build.py --doc %DOC_ID% --archive --dedupe merge
+"%PY%" build.py --doc %DOC_ID% --archive --dedupe merge
 
 if errorlevel 1 (
     echo.
@@ -36,7 +40,7 @@ echo ------------------------------------------------------------
 echo.
 pause >nul
 
-python tools\rollover.py %DOC_ID% --dry-run
+"%PY%" tools\rollover.py %DOC_ID% --dry-run
 
 echo.
 echo ------------------------------------------------------------
@@ -48,7 +52,7 @@ pause >nul
 echo.
 echo [第二步] 正式翻页
 echo.
-python tools\rollover.py %DOC_ID%
+"%PY%" tools\rollover.py %DOC_ID%
 
 if errorlevel 1 (
     echo.
