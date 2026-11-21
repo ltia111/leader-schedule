@@ -318,7 +318,7 @@ def build(items: list, note: str, meta: dict, mode: str, cfg: dict,
     """mode: 登记表 / 打印版 / 领导版（最后一份叫什么由 outputs.leader_label 决定）
 
     extra：追加的工作表，元素为 (表名, 事项列表, 副标题, 说明行, 空表提示)。
-            用来放「下周预告」，主表永远是第 1 张。
+            用来放「后续行程」（本周之后的全部事项），主表永远是第 1 张。
     """
     wb = Workbook()
     _paint(wb.active, items, note, meta, mode, cfg, meta.get("tag"))

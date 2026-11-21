@@ -8,7 +8,7 @@
     python build.py --week 2026-11-09  # 指定本周（默认取事项最早的周）
     python build.py --check            # 只体检，不出表
     python build.py --no-snapshot      # 不读也不写快照（纯排版，不标新增）
-    python build.py --no-next          # 不生成「下周预告」工作表
+    python build.py --no-next          # 不生成「后续行程」工作表
 """
 from __future__ import annotations
 
@@ -34,6 +34,10 @@ from sched.snapshot import (apply_diff, archive_dir, compare, latest_baseline,
 from sched.xlsxio import save_xlsx
 
 ROOT = Path(__file__).resolve().parent
+
+# 第二张表的名字。老爸 2026-11-21：原来是「下周预告 20261130-20261206」，
+# 现在装的是本周之后的全部行程，横跨几周，用日期当表名已不合适。
+LATER_SHEET = "后续行程"
 
 
 def modes_of(cfg: dict) -> list:
@@ -136,12 +140,27 @@ def doc_week_hint(doc_id: str) -> date | None:
     return parse_monday(head) if head else None
 
 
+def later_span_label(items: list, year: int | None) -> str:
+    """第二张表（后续行程）的副标题：把跨度写成「（11.30-12.18）」。
+
+    老爸 2026-11-21 把这张表从「只放下周」改成「放本周之后的全部行程」，
+    条目可能横跨好几周，所以副标题不能再是某一周，改成一个日期跨度。
+    """
+    days = sorted({d for d in (item_date(it, year) for it in items) if d})
+    if not days:
+        return "（暂无）"
+    lo, hi = days[0], days[-1]
+    if lo == hi:
+        return f"（{lo.month}.{lo.day}）"
+    return f"（{lo.month}.{lo.day}-{hi.month}.{hi.day}）"
+
+
 def resolve_main_week(items: list, year: int, forced: str | None,
                       doc_id: str = "", allow_hint: bool = True) -> tuple:
     """确定「本周」是哪一周，返回 (周一日期, 依据说明)。
 
     优先级：命令行 --week > data/current_doc.json > 最早事项所在周 > 今天所在周。
-    必须只认一个周，否则表里混了下周预告时，区间会被算成横跨两周。
+    必须只认一个周，否则表里混了后续行程时，区间会被算成横跨两周。
 
     allow_hint=False 用于「本地本周 + 云文档下周」的双源模式：
     这时 current_doc.json 记的是云文档那一周，拿来当主周会把本周顶掉。
@@ -193,7 +212,8 @@ def main() -> int:
     ap.add_argument("--no-snapshot", action="store_true", help="不读写快照，不标新增")
     ap.add_argument("--first", action="store_true",
                     help="本周首版：不与历史比较，整表不标浅蓝，并把它作为后续比较基准")
-    ap.add_argument("--no-next", action="store_true", help="不生成「下周预告」工作表")
+    ap.add_argument("--no-next", action="store_true",
+                    help="不生成「后续行程」工作表（第二张表）")
     ap.add_argument("--out", help="输出目录（默认用配置里的 output）")
     ap.add_argument("--bulletin", action="store_true",
                     help="只出「邮件版」：发给各部门正副总经理、二级分行行长的发布版。"
@@ -234,7 +254,7 @@ def main() -> int:
     # ---------- 取数：本地源与云文档可以同时给 ----------
     # 只给 --source      -> 全部按本地产出（原有用法）
     # 只给 --doc         -> 全部按云文档产出（原有用法）
-    # 两个都给           -> 本地是本周定稿，云文档补下周预告（新）
+    # 两个都给           -> 本地是本周定稿，云文档补后续行程（新）
     from sched import merge
     local_items: list = []
     doc_items: list = []
@@ -248,7 +268,7 @@ def main() -> int:
             print(f"[错误] 找不到源文件：{src}")
             return 2
         wb = openpyxl.load_workbook(src)
-        # 第一张就是本周表（后面的「下周预告」不参与读取）
+        # 第一张就是本周表（后面的「后续行程」不参与读取）
         local_items, note, _meta = read_items(wb.worksheets[0], cfg)
         if not local_items:
             print(f"[错误] {src.name} 的表体没有事项")
@@ -340,14 +360,25 @@ def main() -> int:
                 print(f"  + {item_date(it, year)}  {it.text[:26]}")
 
     if use_local and doc_id:
-        # 双源：本地出本周，云文档的内容一律当「下周预告」
-        # （云文档里写的日期可能跨到再下一周，那也是预告，不该丢）
+        # 双源：本地出本周，云文档的内容一律当「后续行程」
+        # （云文档里写的日期可能跨到再下一周，那也是后续安排，不该丢）
         local_items = local_items + _lt_back
         main_items, local_next, far_items = split_by_week(local_items, main_mon, year)
         next_items = sort_items(local_next + doc_items)
     else:
         items = items + _lt_back
         main_items, next_items, far_items = split_by_week(items, main_mon, year)
+
+    # ---------- 第二张表：本周之后的全部行程 ----------
+    # 老爸 2026-11-21：「第二个 sheet 改成显示当周之后的所有行程，按时间排序」。
+    # 原来只放「下周」那 7 天，12 月的论坛、大会得等到落进下周才看得见，
+    # 年底这种提前一两个月定下来的事在表里长期隐身。现在把这些一律并进来。
+    later_items = sort_items(next_items + far_items)
+    # 日期格写「下周」的那几种（没定周几），语义上是最靠近的一周，
+    # 但解析不出日期会被排到最末，比 12 月的大会还靠后，看着不对。
+    # 这里把它们拎到最前面，其余仍按日期升序。
+    later_items = ([it for it in later_items if getattr(it, "next_hint", False)]
+                   + [it for it in later_items if not getattr(it, "next_hint", False)])
 
     # ---------- 远期事项库：把更远的存起来，等它落到本周/下周再补 ----------
     # 老爸 11-18：年底的论坛、大会这种日期远的项目要「接续填报」，
@@ -405,19 +436,16 @@ def main() -> int:
     print(f"\n本周 {tag}：{len(main_items)} 条，其中 ● {leader_label}参加 "
           f"{sum(1 for i in main_items if i.li)} 条")
     print(f"日期：{week_dates(main_items, year)}")
-    print(f"下周 {next_tag}：{len(next_items)} 条（预告，来自提前填报）")
+    print(f"后续行程：{len(later_items)} 条{later_span_label(later_items, year)}"
+          f"（本周之后全部，按下周 {next_tag} 起的日期排）")
     if far_items:
+        print(f"\n[远期] 其中 {len(far_items)} 条日期在两周以外，本版已列在「后续行程」表里：")
+        for it in far_items[:8]:
+            print(f"  · {item_date(it, year)}  {it.text[:26]}")
         if _lt_on:
-            print(f"\n[远期] 另有 {len(far_items)} 条日期还远，已记入远期库，到那一周自动补进表：")
+            print("       同时记在远期库，到那一周会自动升到主表。")
         else:
-            print(f"\n[提醒] 另有 {len(far_items)} 条落在更远的周，未进入任何工作表：")
-        for it in far_items[:6]:
-            d = item_date(it, year)
-            print(f"  · {d}  {it.text[:26]}")
-        if _lt_on:
-            print("       要提前上会就把日期改到本周/下周；不改也不怕丢，到点自动带出来。")
-        else:
-            print("       如果这些确实是要预告的，请把日期改到下周范围内。")
+            print("       （远期库已关闭，只在后续行程里显示，不跨周保留。）")
 
     if not main_items:
         print(f"\n[提醒] 本周 {tag} 没有任何事项，主表会是空表。")
@@ -494,10 +522,10 @@ def main() -> int:
             ids = {s["sheet_name"]: s["sheet_id"] for s in merge.tc.sheet_list(doc_id)}
             if sum_name in ids:
                 merge.write_sum(doc_id, ids[sum_name], main_items,
-                                next_items=next_items,
-                                next_label=f"【下周预告 {next_tag}】")
+                                next_items=later_items,
+                                next_label=f"【{LATER_SHEET}】")
                 print(f"汇总 Sheet 已同步（本周 {len(main_items)} 行"
-                      f" + 下周 {len(next_items)} 行）")
+                      f" + {LATER_SHEET} {len(later_items)} 行）")
         except Exception as e:  # noqa: BLE001
             print(f"  [提醒] 汇总 Sheet 同步失败：{e}")
 
@@ -515,10 +543,10 @@ def main() -> int:
             except Exception as e:  # noqa: BLE001
                 print(f"  [提醒] 保护范围检查失败（不影响出表）：{e}")
 
-        # 双源时云文档只承担"下周预告"，不该催本周的填报人
+        # 双源时云文档只承担"后续行程"，不该催本周的填报人
         audit_problems = [] if use_local else merge.audit(
             main_items, [s["sheet"] for s in stats if s.get("valid")],
-            optional=optional_people, next_items=next_items)
+            optional=optional_people, next_items=later_items)
         if audit_problems:
             print("\n[填报提醒]")
             for p in audit_problems:
@@ -546,13 +574,14 @@ def main() -> int:
     if args.bulletin:
         return make_bulletin(cfg, main_items, main_mon, today, tag, out_dir, diff)
 
-    # ---------- 出表：本周为主表，下周追加一张 ----------
+    # ---------- 出表：第 1 张本周，第 2 张「后续行程」 ----------
     next_note = cfg.get("doc", {}).get("note_next") or note
     extra = []
     if not args.no_next:
         extra.append((
-            next_tag, next_items, week_range_label(next_mon), next_note,
-            f"下周（{next_tag}）暂无已知事项，本周五收集后补齐。",
+            LATER_SHEET, later_items,
+            f"{LATER_SHEET}{later_span_label(later_items, year)}", next_note,
+            "本周之后暂无已知事项，本周五收集下周安排后补齐。",
         ))
 
     produced = []
