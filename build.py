@@ -25,9 +25,9 @@ from pathlib import Path
 import openpyxl
 
 from sched import bulletin, dedupe, learn, longterm, polish, protect
-from sched.core import (check_li, format_people, item_date, monday_of,
-                        read_items, sort_items, split_by_week, tag_of_week,
-                        validate, week_dates, week_range_label)
+from sched.core import (check_li, format_people, is_confirmed, item_date,
+                        monday_of, read_items, sort_items, split_by_week,
+                        tag_of_week, validate, week_dates, week_range_label)
 from sched.render import build, take_notes
 from sched.snapshot import (apply_diff, archive_dir, compare, latest_baseline,
                             save_snapshot, snapshot_dir)
@@ -346,6 +346,14 @@ def main() -> int:
     tag = tag_of_week(main_mon)
     next_tag = tag_of_week(next_mon)
 
+    # 这一周还没开始（周五翻页后到周日出的「下周表」）→ 一律按首版处理，不标浅蓝。
+    # 老爸 11-28 原话：「为什么还会有更新的蓝色部分，这是下周的基线」。
+    # 一周的事一条都还没发生，不存在「今天比昨天改了什么」，拿前一天的表当基线
+    # 只会把同事的正常补填全刷成蓝，等于噪声。11-21（周六）也踩过同一条。
+    if not args.first and main_mon > date.today():
+        print(f"\n[首版] 本周（{tag}）还没开始，自动按首版处理，不标浅蓝")
+        args.first = True
+
     # ---------- 远期事项库：把落在「本周+下周」窗口里的条目补回来 ----------
     # 老爸 11-18：「以后这种日期较远的项目都帮我记录下来，然后接续填报到
     # 后面的每周记录中去。」补的时候跟云文档现有条目按（日期+标题）去重，
@@ -491,15 +499,19 @@ def main() -> int:
                     print(f"       源表里手工标蓝的 {manual} 条暂按原样保留")
             else:
                 mark_mod = snap_cfg.get("mark_modified", True)
+                mark_dtl = snap_cfg.get("mark_detail_changes", False)
                 base_label = base.get("date", base_path.stem)
                 if base.get("_today_first"):
                     base_label += "（今日首次运行）"
                 diff = compare(base["items"], main_items,
                                threshold=snap_cfg.get("similarity", 0.75),
                                baseline_date=base_label)
-                apply_diff(main_items, diff, mark_modified=mark_mod)
+                apply_diff(main_items, diff, mark_modified=mark_mod,
+                           real_tbd=[not is_confirmed(it) for it in main_items],
+                           mark_detail=mark_dtl)
                 print()
-                print(diff.report(main_items, mark_modified=mark_mod))
+                print(diff.report(main_items, mark_modified=mark_mod,
+                                  mark_detail=mark_dtl))
                 if merged_away:
                     names = "、".join(sub.text for _, sub in merged_away[:6])
                     print(f"  （上面的「消失」里，有 {len(merged_away)} 条是本次合并掉的，"
@@ -618,7 +630,9 @@ def main() -> int:
 
     # ---------- 存快照 + 归档当天最终版 ----------
     if snap_on and main_items:
-        rep = diff.report(main_items, mark_modified=snap_cfg.get("mark_modified", True)) if diff else (
+        rep = diff.report(main_items,
+                          mark_modified=snap_cfg.get("mark_modified", True),
+                          mark_detail=snap_cfg.get("mark_detail_changes", False)) if diff else (
             "本周首版，未标新增（首版无可比对象）。" if args.first else
             "本周首次生成，全部作为基线，未标新增。")
         src_label = src.name if src else f"腾讯文档 {doc_id}"

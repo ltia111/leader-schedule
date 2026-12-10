@@ -77,6 +77,52 @@ def _bare(text: str) -> str:
     return RE_NOISE.sub("", text or "")
 
 
+def _lcs(a: str, b: str) -> tuple:
+    """最长公共连续子串，返回 (子串, a 中起点, b 中起点)。标题都很短，O(n·m) 够用。"""
+    if not a or not b:
+        return "", 0, 0
+    best, bi, bj = 0, 0, 0
+    prev = [0] * (len(b) + 1)
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        for j in range(1, len(b) + 1):
+            if a[i - 1] == b[j - 1]:
+                cur[j] = prev[j - 1] + 1
+                if cur[j] > best:
+                    best, bi, bj = cur[j], i - cur[j], j - cur[j]
+        prev = cur
+    return a[bi:bi + best], bi, bj
+
+
+def _template_differs(a: str, b: str) -> bool:
+    """两条标题是不是「同一个模板、各自不同的主体」。
+
+    2026-11-23 踩过：刘涛同一天在李书记办公室先后填了
+    「纪检工作专题会议」（10:00-11:30）和「投行工作专题会议」（8:30-10:00）。
+    两条共用的尾巴是「工作专题会议」这 6 个字，切片交集正好是「作专」「题会」
+    两个**跨词边界切出来的碎片**，凑够 2 个就被判成重复报名，
+    投行那场直接从表里消失 —— 和 11-09「风险部专题会 vs 公司部专题会」是同一个病。
+    那次靠 RE_DEPT_HEAD 拦住了，这次「纪检」「投行」不是「XX部」的写法，漏了过去。
+
+    判法：公共部分贴在两条的同一侧（都在开头或都在结尾），
+    长度足够长（≥4 字），而且两边剩下的那一段都还有 2 个字以上的实义内容
+    —— 这就是「同一个模板、不同主体」，两场会，不合并。
+
+    真正的重复报名不会长这样：标题要么一字不差（走 same_title 早退），
+    要么一条把另一条整个包住（剩下那段是空的，这里返回 False）。
+    """
+    if not a or not b or a == b:
+        return False
+    s, ia, ib = _lcs(a, b)
+    if len(s) < 4:
+        return False
+    if ia + len(s) == len(a) and ib + len(s) == len(b):
+        return len(a[:ia].strip()) >= 2 and len(b[:ib].strip()) >= 2    # 共同尾巴
+    if ia == 0 and ib == 0:
+        return len(a[len(s):].strip()) >= 2 and len(b[len(s):].strip()) >= 2  # 共同开头
+    return False
+
+
 def _clock_range(txt: str):
     """从时间原文里取钟点区间（分钟）。'14:30-16:30' -> (870, 990)。"""
     clocks = re.findall(r"(\d{1,2})[:：](\d{2})", txt or "")
@@ -137,6 +183,9 @@ def is_pair(a, b) -> bool:
     la, lb = _leaders_in(a.people), _leaders_in(b.people)
     if la and lb and not (la & lb):
         return False
+    # 「同一个模板、不同主体」→ 两场会。见 _template_differs 的注释（11-23 踩的坑）。
+    if _template_differs(ta, tb):
+        return False
     if ta and tb and (ta in tb or tb in ta):
         return True                       # 一条标题把另一条整个包住了
     return len(_grams(a.text) & _grams(b.text)) >= 2
@@ -159,10 +208,17 @@ def score(it) -> int:
 def find_groups(items: list) -> list:
     """找出疑似重复的事项组，返回 [[Item, ...], ...]（每组按信息量从全到少）。"""
     by_day: dict = {}
+    undated: dict = {}
     for it in items:
         d = it.info.day
         if d:
             by_day.setdefault(d, []).append(it)
+        else:
+            # 日期解析不出来的（翻页把「下周」改成「本周」以后就是这种）
+            # 单独按标题一字不差归堆，见文件末尾的说明。
+            t = _bare(it.text)
+            if t:
+                undated.setdefault(t, []).append(it)
 
     groups = []
     for d, lst in sorted(by_day.items()):
@@ -190,6 +246,16 @@ def find_groups(items: list) -> list:
         for g in bucket.values():
             if len(g) > 1:
                 groups.append(sorted(g, key=score, reverse=True))
+
+    # 无日期的条目（日期格写「本周/下周」、解析不出具体哪天）也要去重。
+    # 2026-12-04 踩过：刘涛表里「机构部…专题会议」填了两行，一行「本周」
+    # 一行「下周」，翻页后都变成「本周」→ 表上同一场会连着出现两次。
+    # 这里**只用「标题一字不差」**：它们同处「李书记办公室」、人员都是
+    # 「李智书记 …」，走地点/关键词判据会把「机构部…会议」和「部分同城
+    # 机构专题会议」这两场不同的会并成一场。
+    for _t, lst in undated.items():
+        if len(lst) > 1:
+            groups.append(sorted(lst, key=score, reverse=True))
     return groups
 
 

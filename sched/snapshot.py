@@ -16,11 +16,17 @@
        于是当天所有变化持续标蓝，且反复运行颜色不会来回闪。
 
     比对规则：
-        ① 同一天 + 事项文字完全相同        -> 不是新增
-        ② 事项文字完全相同、日期变了        -> 改期，不是新增
-        ③ 同一天 + 文字高度相似（默认≥75%） -> 文字调整，不是新增
+        ① 同一天 + 事项文字完全相同        -> 不是新增（只有时间/地点/人员等细节变了也不标蓝）
+        ② 事项文字完全相同、日期变了        -> 改期，标蓝
+        ③ 同一天 + 文字高度相似（默认≥75%） -> 文字调整，标蓝
         ④ 其余                             -> 新增，刷蓝
     基线里有、今天没有的 -> 报告为"删除"，仅提醒，不阻断。
+
+    标蓝口径（2026-12-10 定）：
+        只有「事项本身」有变化才标浅蓝 —— 新增、改名、改期、文字调整。
+        仅仅参加人员、时间、地点、材料、备注、● 标记变动，**不算更新事项**，
+        保持白底，只在控制台「[细节调整]」一段里列出来给人工核对。
+        理由：同事每天补全地点、调整参会人是常态，天天刷一片蓝反而把真正的新增淹掉。
 
 跨周保护：上一周的快照绝不作为本周基线。每周第一次生成时没有基线，
 全部条目当作基线，一条都不标蓝。
@@ -49,6 +55,23 @@ def norm(s) -> str:
 
 def _key(rec: dict) -> str:
     return f"{rec.get('day', '')}|{norm(rec.get('text', ''))}"
+
+
+def _lcs_len(a: str, b: str) -> int:
+    """最长公共连续子串的长度。标题都很短，O(n·m) 够用。"""
+    if not a or not b:
+        return 0
+    best = 0
+    prev = [0] * (len(b) + 1)
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        for j in range(1, len(b) + 1):
+            if a[i - 1] == b[j - 1]:
+                cur[j] = prev[j - 1] + 1
+                if cur[j] > best:
+                    best = cur[j]
+        prev = cur
+    return best
 
 
 def _brief(s, limit: int = 34) -> str:
@@ -108,24 +131,45 @@ class Diff:
     matched: int = 0
     new_idx: set = field(default_factory=set)      # 当前列表下标，需刷蓝
     modified: list = field(default_factory=list)   # [(下标, 说明)]
+    minor: set = field(default_factory=set)        # 只是细节变化的下标，不算更新
     deleted: list = field(default_factory=list)    # [基线记录]
 
     @property
     def changed_count(self) -> int:
         return len(self.new_idx)
 
-    def blue_idx(self, mark_modified: bool = True) -> set:
-        """哪些行要刷蓝：新增必蓝；修改行是否标蓝看开关。"""
+    @property
+    def real_modified(self) -> list:
+        """事项本身变了的修改（改名、改期、文字调整）——这些才标蓝。"""
+        return [(j, why) for j, why in self.modified if j not in self.minor]
+
+    @property
+    def detail_modified(self) -> list:
+        """只动了时间/地点/参加人员/材料/备注/●的修改——只在控制台提示，不标蓝。"""
+        return [(j, why) for j, why in self.modified if j in self.minor]
+
+    def blue_idx(self, mark_modified: bool = True,
+                 mark_detail: bool = False) -> set:
+        """哪些行要刷蓝：新增必蓝；修改行看是否「事项本身」变了。
+
+        mark_modified 只控制"事项本身变了"那一类；
+        mark_detail 默认 False —— 细节调整（时间、地点、参加人员、材料、备注、●）
+        不算更新事项，不标蓝。想要回旧口径（有变化就蓝）就把它打开。
+        """
         s = set(self.new_idx)
         if mark_modified:
-            s |= {j for j, _ in self.modified}
+            s |= {j for j, _ in self.real_modified}
+        if mark_detail:
+            s |= set(self.minor)
         return s
 
     def report(self, current_items: list, today: str = "",
-               mark_modified: bool = True) -> str:
+               mark_modified: bool = True, mark_detail: bool = False) -> str:
         lines = [f"对比基线：{self.baseline_date or '（无）'}　共 {self.baseline_count} 条",
                  f"今日事项：{len(current_items)} 条　延续 {self.matched} 条　"
-                 f"新增 {len(self.new_idx)} 条　修改 {len(self.modified)} 条　"
+                 f"新增 {len(self.new_idx)} 条　"
+                 f"修改 {len(self.modified)} 条"
+                 f"（事项变化 {len(self.real_modified)} / 细节调整 {len(self.detail_modified)}）　"
                  f"消失 {len(self.deleted)} 条"]
         if self.new_idx:
             lines.append("")
@@ -133,13 +177,20 @@ class Diff:
             for j in sorted(self.new_idx):
                 n = as_rec(current_items[j])
                 lines.append(f"  + {n['day'] or '--'}  {_hhmm(n)}  {_brief(n['text'])}")
-        if self.modified:
+        if self.real_modified:
             lines.append("")
-            lines.append("[修改] " + ("标浅蓝（这些行今天和昨天不一样）"
+            lines.append("[修改] " + ("标浅蓝（事项本身有变化）"
                                      if mark_modified else "保持白底"))
-            for j, why in sorted(self.modified):
+            for j, why in sorted(self.real_modified):
                 n = as_rec(current_items[j])
                 lines.append(f"  ~ {n['day'] or '--'}  {_hhmm(n)}  {_brief(n['text'])}  ← {why}")
+        if self.detail_modified:
+            lines.append("")
+            lines.append("[细节调整] " + ("标浅蓝（已开启细节标色）" if mark_detail
+                                         else "保持白底（时间、地点、参加人员变动不算更新）"))
+            for j, why in sorted(self.detail_modified):
+                n = as_rec(current_items[j])
+                lines.append(f"  · {n['day'] or '--'}  {_hhmm(n)}  {_brief(n['text'])}  ← {why}")
         if self.deleted:
             lines.append("")
             lines.append("[消失] 基线里有、今天表里没有了，请确认是否误删")
@@ -148,16 +199,31 @@ class Diff:
         return "\n".join(lines)
 
 
-def apply_diff(items: list, d: Diff, mark_modified: bool = True) -> list:
-    """把对比结论写回 status：黄（待定）优先，其次浅蓝（新增/修改），其余白底。
+def apply_diff(items: list, d: Diff, mark_modified: bool = True,
+               real_tbd: Optional[list] = None,
+               mark_detail: bool = False) -> list:
+    """把对比结论写回 status：黄（待定）优先，其次浅蓝（新增/事项变化），其余白底。
 
     有基线时以对比结果为准——源表里手工刷的蓝色会被清除，
     避免"前天刷的蓝今天还留着"。
+
+    real_tbd[i] 表示这条**真的还没定**（时间笼统或地点写着待定）。
+    不传就按"凡 status 是 tbd 都算真待定"处理，跟老行为一致。
+
+    为什么需要这个参数（2026-11-23 踩的坑）：
+    老爸新填了「江苏银行业数字金融赋能新质生产力案例交流培训会」，
+    勾了「时间待定」，但时间是 14:00-17:30、地点写到了具体楼栋 ——
+    `is_confirmed` 认它是**已确定**，渲染时不给黄色；可这里因为 status 是 tbd
+    直接 continue，也没标蓝。结果一条今天新增的事，表上**既不是蓝也不是黄**，
+    什么都看不出来。现在把"真假待定"的判断交给调用方（它才拿得到 Item），
+    假待定就跟普通条目一样按对比结果标蓝。
+
+    mark_detail 默认 False：只改时间/地点/参加人员的不标蓝（2026-12-10 定的口径）。
     """
-    blue = d.blue_idx(mark_modified)
+    blue = d.blue_idx(mark_modified, mark_detail)
     for i, it in enumerate(items):
-        if it.status == "tbd":
-            continue
+        if it.status == "tbd" and (real_tbd is None or real_tbd[i]):
+            continue                      # 真待定：黄优先，蓝色让位
         it.status = "new" if i in blue else "normal"
     return items
 
@@ -172,6 +238,9 @@ def compare(baseline_items: list, current_items: list,
     used: set = set()
 
     # ① 同一天 + 同名
+    # 这一段是按「日期 + 事项文字」匹配上的，所以文字必然相同，
+    # 能变的只有时间、地点、参加人员、材料、备注、● 标记 —— 全是细节。
+    # 2026-12-10 老爸定：这类变动不算「更新事项」，不标浅蓝，只在控制台提示。
     by_key: dict = {}
     for i, o in enumerate(base):
         by_key.setdefault(_key(o), []).append(i)
@@ -185,6 +254,7 @@ def compare(baseline_items: list, current_items: list,
             ch = _changes(base[i], n)
             if ch:
                 d.modified.append((j, "、".join(ch)))
+                d.minor.add(j)
         else:
             pending.append(j)
 
@@ -224,6 +294,28 @@ def compare(baseline_items: list, current_items: list,
             d.modified.append((j, f"文字调整（相似度 {best_r:.0%}）"))
         else:
             d.new_idx.add(j)
+
+    # ④ 同一天 + 公共子串够长 → 改名，不当成「消失 + 新增」。
+    # 2026-11-23 踩过：老爸把「接待国泰海通证券」改成「国泰海通证券来访交流」，
+    # 两句只差前后缀，「接待X」→「X来访交流」的字面相似度只有 12/18=0.67，
+    # 卡在 0.75 阈值下面，被判成一删一增，控制台就报「消失 2 条，请确认是否误删」，
+    # 看着像丢了两场会。主体（公共子串）≥4 字、且占较短那句一半以上，就是同一件事。
+    for j in list(d.new_idx):
+        n = cur[j]
+        best, best_len = None, 0
+        for i, o in enumerate(base):
+            if i in used or o.get("day") != n.get("day"):
+                continue
+            a, b = norm(o.get("text")), norm(n.get("text"))
+            if len(a) < 4 or len(b) < 4:
+                continue
+            k = _lcs_len(a, b)
+            if k >= 4 and k * 2 >= min(len(a), len(b)) and k > best_len:
+                best, best_len = i, k
+        if best is not None:
+            used.add(best)
+            d.new_idx.discard(j)
+            d.modified.append((j, "改名"))
 
     d.matched = len(used)
     d.deleted = [base[i] for i in range(len(base)) if i not in used]

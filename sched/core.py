@@ -350,7 +350,10 @@ def validate(items: list, note: str, year: Optional[int] = None) -> list:
             problems.append(f"第 {it.src_row} 行缺事项名称")
         if not it.time_raw:
             problems.append(f"第 {it.src_row} 行「{it.text}」缺时间")
-        if it.info.tbd and it.status != "tbd":
+        # 体检必须跟出表用同一套判定：勾了「待定」但时间精确到钟点、地点也具体的，
+        # is_confirmed 认作已确定，渲染时不刷黄——体检不能只认原始勾选，
+        # 否则每天都会报这一条假警（11-24 踩过）。
+        if it.info.tbd and not is_confirmed(it) and it.status != "tbd":
             problems.append(f"第 {it.src_row} 行「{it.text}」时间待定但没标黄")
         if it.status == "tbd" and not it.info.tbd and it.info.kind == "clock":
             problems.append(

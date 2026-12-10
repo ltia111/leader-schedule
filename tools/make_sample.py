@@ -102,11 +102,12 @@ def main() -> int:
 
     base = json.loads(base_path.read_text(encoding="utf-8"))
     mark_mod = cfg.get("snapshot", {}).get("mark_modified", True)
+    mark_dtl = cfg.get("snapshot", {}).get("mark_detail_changes", False)
     diff = compare(base["items"], items,
                    threshold=cfg.get("snapshot", {}).get("similarity", 0.75),
                    baseline_date=base["date"])
-    apply_diff(items, diff, mark_modified=mark_mod)
-    print(diff.report(items, mark_modified=mark_mod))
+    apply_diff(items, diff, mark_modified=mark_mod, mark_detail=mark_dtl)
+    print(diff.report(items, mark_modified=mark_mod, mark_detail=mark_dtl))
 
     OUT.mkdir(parents=True, exist_ok=True)
     tag = "20261102-20261108"
