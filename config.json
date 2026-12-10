@@ -38,6 +38,7 @@
   },
   "sort": {
     "_说明": "当日排序：全天(0)最前 → 具体钟点按先后 → 笼统时段(上午/下午/晚上) → 无时间最后。top_keywords 留空表示不置顶任何事项。",
+    "secretary_keywords": ["李智", "李书记"],
     "allday": 0,
     "morning": 540,
     "afternoon": 840,

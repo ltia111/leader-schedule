@@ -141,6 +141,8 @@ def read_current(doc: str, st: dict) -> list:
 
     # 口径必须跟出表一致，否则会把自己并掉的重复报名当成别人的改动
     dedupe.configure((cfg.get("people") or {}).get("extra_leaders"))
+    from sched import core as _core
+    _core.configure_sort(cfg)
     groups = dedupe.find_groups(cur)
     if groups:
         cur, _away = dedupe.apply_merge(cur, groups)

@@ -239,6 +239,8 @@ def main() -> int:
     _kw = (cfg.get("sort") or {}).get("top_keywords")
     if _kw is not None:
         _core.TOP_KEYWORDS = tuple(x for x in _kw if x)
+    # 排序口径（全天/半天内「李书记参加优先」的判定关键词）
+    _core.configure_sort(cfg)
     year = int(cfg.get("year") or date.today().year)
     ppl_cfg = cfg.get("people", {})
     leader_label = cfg.get("outputs", {}).get("leader_label", "领导版")
@@ -434,6 +436,21 @@ def main() -> int:
                 print(f"  · 并入「{main.text[:20]}」：{who} 报的 "
                       f"{sub.text[:16]}" + (f"（{brief[:24]}）" if brief else ""))
             print("  （备注列不写合并说明，以上仅供核对）")
+
+    # ---------- 后续行程同样要过一遍去重 ----------
+    # 2026-12-10 发现：12-14「全行人工智能专题研讨班」被两份填报表各报了一次，
+    # 内容一字不差，但去重只跑了 main_items，于是后续行程里并排两行一模一样的。
+    # 判据跟本周完全同一套（dedupe.configure 已在上面注入），只是单独跑一遍。
+    later_away: list = []
+    if later_items and dmode != "keep":
+        lgroups = dedupe.find_groups(later_items)
+        if lgroups:
+            later_items, later_away = dedupe.apply_merge(later_items, lgroups)
+            if later_away:
+                print(f"\n[后续行程] 合并掉 {len(later_away)} 条重复报名：")
+                for main, sub in later_away:
+                    who = sub.filler or "他人"
+                    print(f"  · 并入「{main.text[:20]}」：{who} 报的 {sub.text[:16]}")
 
     meta = {"title": default_title,
             "subtitle": week_range_label(main_mon),

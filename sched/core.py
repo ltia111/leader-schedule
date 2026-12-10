@@ -109,8 +109,10 @@ class TimeInfo:
     minutes: int = 999999                # 当日排序权重（分钟）
     kind: str = "unknown"                # allday/morning/afternoon/evening/clock/none
     tbd: bool = False                    # 时间待定
-    # 当日排序（老爸 11-09 修正）：
-    #   先按半天分段　0 全天 → 1 上午段 → 2 下午段 → 3 晚上段 → 9 没写时间
+    # 当日排序（老爸 11-09 修正，12-10 再调）：
+    #   先按半天分段　1 上午段 → 2 下午段 → 3 晚上段 → 9 没写时间
+    #   「全天」在 sort_key 里再定位：含李书记 → -1（当天最前），
+    #   其余 → 5（已确定事项之后、待定之前）。
     #   段内再分「具体/笼统」：vague=0 的按钟点先后排在前面，
     #   vague=1（只写"上午""下午"）的垫在该段末尾。
     # 旧算法拿"下午"当 14:00 用，导致 15:00 被顶到"下午"后面，
@@ -182,6 +184,22 @@ def parse_time(text: str, cfg_sort: dict) -> TimeInfo:
 # 所以默认为空。要恢复某条置顶，往 config.json 的 sort.top_keywords 里加词即可。
 TOP_KEYWORDS: tuple = ()
 
+# 「李书记参加」的判定关键词（2026-12-10 老爸定的排序规则要用它）：
+#   · 全天 + 李书记参加 → 放当天所有事项之前
+#   · 上午／下午／晚上 段内 → 李书记参加的排在该段最前
+# 判定两条路：● 勾了，或参加人员里点了他的名。
+# 为什么两条都要：12-12「总行月度经营形势分析会」people 只写了"各部室负责人"、
+# 但 ● 是勾上的；反过来也有人只写了「李智书记」忘了勾 ●。
+SECRETARY_KEYS: tuple = ("李智", "李书记")
+
+
+def configure_sort(cfg: dict) -> None:
+    """从配置注入排序口径（build.py / tools 双入口都要调，口径必须一致）。"""
+    global SECRETARY_KEYS
+    keys = ((cfg or {}).get("sort") or {}).get("secretary_keywords")
+    if keys:
+        SECRETARY_KEYS = tuple(str(k) for k in keys if str(k).strip())
+
 # 事项里常自带「（时间待定）」「(待定)」这类括注。表格已经用浅黄标出待定，
 # 再在正文里写一遍是重复信息，出表前统一抹掉。
 # 只匹配"纯粹的待定说明"——括号里除待定与时间/地点/顿号/逗号外没有别的字，
@@ -229,14 +247,33 @@ class Item:
             self.top = 0
 
     @property
+    def with_secretary(self) -> bool:
+        """李智书记是否参加这条（● 勾了，或参加人员里点了他的名）。"""
+        if self.li:
+            return True
+        s = self.people or ""
+        return any(k in s for k in SECRETARY_KEYS)
+
+    @property
     def sort_key(self):
         # 当日排序：全天 → 上午段 → 下午段 → 晚上段 → 没写时间；
         # 段内先按钟点先后排确定的事项，笼统的「上午/下午/晚上」垫在段尾。
         # 老爸 11-09：「周三下午」要先把 13:30、14:00、15:00 排完，
         # 再把没定钟点的「下午」放后面。
+        #
+        # 老爸 12-10 加了两条（band 数值按"先排先后"重新分配）：
+        #   全天 + 李书记参加 → band -1，当天所有事项之前；
+        #   全天（其他人）     → band 5，当天已确定事项之后、待定(9)之前。
+        #   半天段内           → lead 0/1，李书记参加的排该段最前，其余按原时间顺序。
         d = self.info.day or (99, 99)
-        return (d[0], d[1], self.top,
-                self.info.band, self.info.vague, self.info.minutes, self.seq)
+        band = self.info.band
+        if band == 0:                       # 全天
+            band = -1 if self.with_secretary else 5
+            lead = 0
+        else:
+            lead = 0 if self.with_secretary else 1
+        return (d[0], d[1], self.top, band, lead,
+                self.info.vague, self.info.minutes, self.seq)
 
 
 # 地点里出现这些词，说明还没定死

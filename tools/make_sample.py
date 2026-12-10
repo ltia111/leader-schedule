@@ -18,6 +18,7 @@ from openpyxl.styles import PatternFill
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from sched import core                                            # noqa: E402
 from sched.core import read_items, sort_items                     # noqa: E402
 from sched.render import build                                   # noqa: E402
 from sched.snapshot import apply_diff, compare                   # noqa: E402
@@ -98,6 +99,7 @@ def main() -> int:
     wb = openpyxl.load_workbook(tmp)
     ws = wb["日程表"] if "日程表" in wb.sheetnames else wb.active
     items, note, meta = read_items(ws, cfg)
+    core.configure_sort(cfg)
     items = sort_items(items)
 
     base = json.loads(base_path.read_text(encoding="utf-8"))
