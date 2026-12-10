@@ -519,16 +519,23 @@ def main() -> int:
                 mark_dtl = snap_cfg.get("mark_detail_changes", False)
                 base_label = base.get("date", base_path.stem)
                 if base.get("_today_first"):
-                    base_label += "（今日首次运行）"
+                    base_label += "（今日起点）"
+                    # 当天已经出过表时，「今日起点」是今早那版，跟它比只标今天之后的新变化。
+                    # 周中老爸要的是「跟前一天比」（蓝格反映相对昨天发布的全部变化），
+                    # 所以这里明说一句，省得又对着控制台猜为什么蓝少了。
+                    if (sdir / f"{today.isoformat()}__{tag}.json").exists():
+                        prev = today - timedelta(days=1)
+                        print("\n[提示] 今天已经出过表，本次以「今日起点」为基线，只标今天之后的新变化；")
+                        print(f"       要跟前一版比，请加 --baseline {prev.isoformat()}")
                 diff = compare(base["items"], main_items,
                                threshold=snap_cfg.get("similarity", 0.75),
                                baseline_date=base_label)
+                rtbd = [not is_confirmed(it) for it in main_items]
                 apply_diff(main_items, diff, mark_modified=mark_mod,
-                           real_tbd=[not is_confirmed(it) for it in main_items],
-                           mark_detail=mark_dtl)
+                           real_tbd=rtbd, mark_detail=mark_dtl)
                 print()
                 print(diff.report(main_items, mark_modified=mark_mod,
-                                  mark_detail=mark_dtl))
+                                  mark_detail=mark_dtl, real_tbd=rtbd))
                 if merged_away:
                     names = "、".join(sub.text for _, sub in merged_away[:6])
                     print(f"  （上面的「消失」里，有 {len(merged_away)} 条是本次合并掉的，"

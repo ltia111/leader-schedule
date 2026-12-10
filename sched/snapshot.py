@@ -164,7 +164,13 @@ class Diff:
         return s
 
     def report(self, current_items: list, today: str = "",
-               mark_modified: bool = True, mark_detail: bool = False) -> str:
+               mark_modified: bool = True, mark_detail: bool = False,
+               real_tbd: Optional[list] = None) -> str:
+        """控制台核对清单。
+
+        real_tbd[i] 为真时，说明这条新增其实是「真待定」，表上会染黄而不是浅蓝 ——
+        报告里得说清楚，否则对着控制台找蓝格会找不到（2026-12-10 出表时踩到）。
+        """
         lines = [f"对比基线：{self.baseline_date or '（无）'}　共 {self.baseline_count} 条",
                  f"今日事项：{len(current_items)} 条　延续 {self.matched} 条　"
                  f"新增 {len(self.new_idx)} 条　"
@@ -173,10 +179,13 @@ class Diff:
                  f"消失 {len(self.deleted)} 条"]
         if self.new_idx:
             lines.append("")
-            lines.append("[新增] 标浅蓝")
+            lines.append("[新增] 标浅蓝" + ("（带「待定」的按黄上色）" if real_tbd else ""))
             for j in sorted(self.new_idx):
                 n = as_rec(current_items[j])
-                lines.append(f"  + {n['day'] or '--'}  {_hhmm(n)}  {_brief(n['text'])}")
+                tail = ""
+                if real_tbd and j < len(real_tbd) and real_tbd[j]:
+                    tail = "  ← 时间未定，按黄上色"
+                lines.append(f"  + {n['day'] or '--'}  {_hhmm(n)}  {_brief(n['text'])}{tail}")
         if self.real_modified:
             lines.append("")
             lines.append("[修改] " + ("标浅蓝（事项本身有变化）"

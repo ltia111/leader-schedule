@@ -119,6 +119,21 @@ def main() -> int:
     print(f"[{'通过' if ok else '失败'}] mark_detail_changes 开关：关=白底，开=蓝")
     cases.append(ok)
 
+    # ⑨ 报告里要把「新增但真待定」的标出来（表上染黄，控制台不能还说标浅蓝）
+    base9 = [Fake((12, 11), "省金融办来访", "下午", "16楼", "秦正云副行长")]
+    cur9 = base9 + [Fake((12, 11), "私人银行部专题会议", "时间待定",
+                         "李书记办公室", "李智书记", status="tbd")]
+    d9 = compare(base9, cur9, baseline_date="测试")
+    rtbd9 = [False, True]
+    apply_diff(cur9, d9, real_tbd=rtbd9)
+    rep = d9.report(cur9, real_tbd=rtbd9)
+    ok = cur9[1].status == "tbd" and "按黄上色" in rep
+    print(f"[{'通过' if ok else '失败'}] 报告标注：新增的真待定 → 说明按黄上色")
+    if not ok:
+        print(f"        状态={cur9[1].status}")
+        print(rep)
+    cases.append(ok)
+
     total, passed = len(cases), sum(1 for c in cases if c)
     print(f"\n{passed}/{total} 通过")
     return 0 if passed == total else 1
