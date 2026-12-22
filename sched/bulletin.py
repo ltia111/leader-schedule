@@ -64,20 +64,30 @@ INDENT_W = 6                # 原生缩进 2 级吃掉 6 个单位
 DEFAULT_TITLE = "南京分行行领导日程表"
 SHEET_NAME = "行领导日程"
 
-# 默认行领导顺序与显示名。照样稿的次序：书记 → 秦 → 王 → 孙 → 范。
-# 孙晖是老稿里的错写，一并映射到「孙辉副行长」，免得同一个人出现两次。
+# 默认行领导顺序与显示名。
 # 每天的行领导显示顺序（2026-11-21 老爸定）：
-# 李智书记 → 秦正云副行长 → 范力副行长 → 孙辉副行长 → 王怀军副行长。
+# **李智书记 → 秦正云副行长 → 范力副行长 → 王怀军副行长**。
+# 2026-12-14 老爸更新名单：班子成员就是上面四位，**孙辉副行长已不在名单内**。
+# （原来这里还挂着「孙辉/孙晖」，于是凡参加人员写「全体班子成员」的事项，
+#   都会被展开出一行孙辉 —— 12-14 的邮件版周一就是这么冒出来的。）
 # 这个顺序同时决定「同一天里先列谁」，不是按事项时间混排。
 # config.bulletin.leaders 给了就覆盖这里，没给用这份默认。
 DEFAULT_LEADERS = [
     ("李智", "李智书记"),
     ("秦正云", "秦正云副行长"),
     ("范力", "范力副行长"),
-    ("孙辉", "孙辉副行长"),
-    ("孙晖", "孙辉副行长"),      # 旧稿写法，与上一行同一人、同一显示名
     ("王怀军", "王怀军副行长"),
 ]
+
+# 简称别名 → 显示名。2026-12-20 补：同事填报时还常写「范行长」「李书记」这类简称，
+# 之前只认全名（config.collision.leaders 里有别名但邮件版没用上），
+# 导致「范行长」报的 4 条事项在邮件版里整条消失。只参与匹配、不参与排序。
+DEFAULT_ALIASES = {
+    "李书记": "李智书记",
+    "秦行长": "秦正云副行长",
+    "范行长": "范力副行长",
+    "王行长": "王怀军副行长",
+}
 
 WHOLE_WORDS = ("全体班子成员", "班子全体成员", "班子成员", "全体行领导",
                "行领导", "班子全体")
@@ -117,6 +127,7 @@ class Line:
     others: str
     minutes: int = 999999
     seq: int = 0
+    vague: int = 1          # 1=只写「上午/下午」，0=写了钟点。段内先排写了钟点的
     tbd: bool = False
     new: bool = False
 
@@ -176,8 +187,8 @@ def _others(people: str, leaders) -> str:
     s = re.sub(r"[、，,；;]\s*(?=[、，,；;])", "", s)
     parts = []
     for ln in s.split("\n"):
-        t = ln.strip().strip("、，,；;：: 　")
-        if t and t not in ("、", "，", "；"):
+        t = ln.strip().strip("、，,；;：: 　/／")
+        if t and t not in ("、", "，", "；", "/", "／"):
             parts.append(t)
     return "；".join(parts) if parts else "—"
 
@@ -198,8 +209,16 @@ def build_lines(items: list, cfg: Optional[dict] = None,
     - 但拆完若上午下午恰好是同一件事，渲染前会由 `merge_full_day` 合回「全天」
     """
     cfg = cfg or {}
-    leaders = (cfg.get("bulletin") or {}).get("leaders") or DEFAULT_LEADERS
-    order = {disp: i for i, (_n, disp) in enumerate(leaders)}
+    bcfg = cfg.get("bulletin") or {}
+    leaders = bcfg.get("leaders") or DEFAULT_LEADERS
+    order = {}
+    for _n, disp in leaders:
+        order.setdefault(disp, len(order))
+    # 别名只用于识别参加人员，不改变四人排序
+    aliases = bcfg.get("aliases")
+    if aliases is None:
+        aliases = DEFAULT_ALIASES
+    match = list(leaders) + [(a, d) for a, d in aliases.items() if d in order]
 
     raw: list = []
     for it in items:
@@ -209,26 +228,30 @@ def build_lines(items: list, cfg: Optional[dict] = None,
         slot = _slot_of(it)
         # 全天的事项在上午、下午各挂一条，两条同 seq 相邻排序
         slots = ("上午", "下午") if slot == "全天" else (slot,)
-        others = _others(it.people, leaders)
+        others = _others(it.people, match)
         infos = getattr(it, "info", None)
         minutes = getattr(infos, "minutes", 999999)
+        vague = getattr(infos, "vague", 1)
         tbd = _is_tbd(it, slot)
         # 发布版只标「新增」淡蓝，不标「修改」——改了时间和地点不需要惊动全行中层。
         # 调用方给了 new_ids 就严格按它判；没给（无基线）才退回看 status。
         is_new = (id(it) in new_ids) if new_ids is not None else (it.status == "new")
-        for disp in _leaders_in(it.people, leaders):
+        for disp in _leaders_in(it.people, match):
             for sl in slots:
                 raw.append(Line(
                     day=day, leader=disp, slot=sl,
                     text=str(it.text or "").strip(),
                     others=others, minutes=minutes, seq=it.seq,
-                    tbd=tbd, new=is_new,
+                    vague=vague, tbd=tbd, new=is_new,
                 ))
 
-    # 日期 → 领导 → 时段 → 具体时间 → 原顺序
+    # 日期 → 领导 → 时段 → 具体/笼统 → 具体时间 → 原顺序
+    # vague 这一位是 2026-12-13 补的：12-14 王怀军上午，9:00 的「分行行办会」原来
+    # 排在只写「上午」的「零售板块周例会」之后 —— 两者 minutes 都是 540，只能按 seq
+    # 定先后，而 seq 是同事填报的先后，跟时间无关。跟主表 sort_key 用同一套口径。
     # 没日期的排最后（day 用 (99,99) 兜底），它们本来就要人工确认
     raw.sort(key=lambda r: (r.day or (99, 99), order.get(r.leader, 99),
-                            SLOT_ORDER.get(r.slot, 9), r.minutes, r.seq))
+                            SLOT_ORDER.get(r.slot, 9), r.vague, r.minutes, r.seq))
     return raw
 
 

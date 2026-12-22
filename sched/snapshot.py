@@ -183,7 +183,10 @@ class Diff:
             for j in sorted(self.new_idx):
                 n = as_rec(current_items[j])
                 tail = ""
-                if real_tbd and j < len(real_tbd) and real_tbd[j]:
+                # 只有「勾了待定」的才染黄；没勾待定、只是时间写得笼统（下午）的新增，
+                # 表上仍按新增染浅蓝 —— 口径与 apply_diff 保持一致（2026-12-21 修）
+                if (real_tbd and j < len(real_tbd) and real_tbd[j]
+                        and getattr(current_items[j], "status", "") == "tbd"):
                     tail = "  ← 时间未定，按黄上色"
                 lines.append(f"  + {n['day'] or '--'}  {_hhmm(n)}  {_brief(n['text'])}{tail}")
         if self.real_modified:

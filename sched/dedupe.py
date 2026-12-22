@@ -31,7 +31,8 @@ RE_DEPT_HEAD = re.compile(r"^([\u4e00-\u9fa5]{2,8}部)(?![门室])")
 
 # 行领导姓名。默认值只是兜底，build/watch 会用 config.people.extra_leaders 覆盖。
 # 用途见 is_pair 里的「两边点到不同行领导」判据。
-DEFAULT_LEADERS = ("李智", "王怀军", "范力", "孙辉", "孙晖", "秦正云")
+# 2026-12-14 老爸更新班子名单：李智、秦正云、范力、王怀军四位，孙辉已不在其中。
+DEFAULT_LEADERS = ("李智", "王怀军", "范力", "秦正云")
 _LEADERS = DEFAULT_LEADERS
 
 
