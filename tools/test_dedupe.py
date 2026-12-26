@@ -92,7 +92,23 @@ def main():
             print("        公共子串：%r" % (dedupe._lcs(dedupe._bare(a.text),
                                                     dedupe._bare(b.text))[0],))
     print("\n%d/%d 通过" % (ok, len(CASES)))
-    return 0 if ok == len(CASES) else 1
+
+    # 附加用例：合并时 ● 跟着继承（12-26「李智书记的慰问怎么没有了」）
+    main_it = mk("年终结算慰问", "分行党委成员 / 各相关部门负责人", "同城机构",
+                 t="12月31日（周四） 下午", day=(12, 31), band=2, minutes=840)
+    sub_it = mk("同城机构年终决算慰问", "李智书记 / 相关部门负责人", "支行清单待定",
+                t="12月31日（周四） 时间待定", day=(12, 31), band=9, minutes=999999)
+    sub_it.li, sub_it.li_why, sub_it.filler = True, "参加人员含「李智」", "刘涛"
+    left, away = dedupe.apply_merge([main_it, sub_it], [[main_it, sub_it]])
+    got = (len(left), main_it.li, bool(main_it.li_why))
+    want = (1, True, True)
+    if got == want:
+        ok += 1
+        print("[OK  ] 合并继承 ●：被并掉那条点了李智，留下的那条也要标 ●")
+    else:
+        print("[FAIL] 合并继承 ●：期望 %r，实际 %r" % (want, got))
+    print("\n%d/%d 通过" % (ok, len(CASES) + 1))
+    return 0 if ok == len(CASES) + 1 else 1
 
 
 if __name__ == "__main__":

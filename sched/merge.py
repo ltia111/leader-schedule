@@ -91,7 +91,8 @@ def parse_date(text: str) -> Optional[tuple[int, int]]:
     return None
 
 
-LI_KEYS = ("李智", "李书记", "班子全体", "班子成员", "李行长")
+LI_KEYS = ("李智", "李书记", "班子全体", "班子成员", "李行长",
+           "党委成员", "党委委员")
 
 
 def judge_li(people: str, remark: str = "", manual: str = "",

@@ -274,6 +274,13 @@ def apply_merge(items: list, groups: list) -> tuple:
 
     被并掉的条目**不写进主条备注**——老爸 11-08 的确定稿把「某某另报：…」
     全删了，他要的是干净的备注列。被并掉的是谁，写在控制台里供他核对即可。
+
+    ● （李行长参加）跟着继承：被并掉的那条点了行领导、留下的那条没点
+    （只写了「分行党委成员」这类泛称，或根本没写领导），合并后 ● 要补上，
+    否则领导的行程在表上就"消失"了。
+    2026-12-26 踩过：12-31「同城机构年终决算慰问」（刘涛报，李智书记）并进
+    「年终结算慰问」（李敏报，分行党委成员）后 ● 没了，老爸问「李智书记的
+    慰问怎么没有了」。
     """
     drop = set()
     dropped = []
@@ -282,4 +289,9 @@ def apply_merge(items: list, groups: list) -> tuple:
         for sub in g[1:]:
             drop.add(id(sub))
             dropped.append((main, sub))
+            if getattr(sub, "li", False) and not getattr(main, "li", False):
+                main.li = True
+                why = getattr(sub, "li_why", "") or "手工/自动判定"
+                main.li_why = (f"合并自 {sub.filler or '他人'} 报的"
+                               f"「{sub.text[:16]}」（{why}）")
     return [it for it in items if id(it) not in drop], dropped

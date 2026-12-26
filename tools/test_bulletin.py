@@ -86,6 +86,15 @@ def main() -> int:
     cases.append(check("aliases 置空 → 不认简称（可回退）",
                        lines == [], [ln.leader for ln in lines], []))
 
+    # ⑥ 「分行党委成员」= 全体班子成员，同样展开四位（12-31 年终结算慰问）
+    items = [mk(1, "年终结算慰问", "12月31日（周四） 下午",
+                "分行党委成员\n各相关部门负责人")]
+    lines = bulletin.build_lines(items)
+    got = [ln.leader for ln in lines]
+    cases.append(check("「分行党委成员」→ 四位行领导",
+                       got == ["李智书记", "秦正云副行长", "范力副行长", "王怀军副行长"],
+                       got, ["李智书记", "秦正云副行长", "范力副行长", "王怀军副行长"]))
+
     n = sum(1 for c in cases if c)
     print(f"\n{n}/{len(cases)} 通过")
     return 0 if n == len(cases) else 1
