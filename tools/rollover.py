@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sched import tcloud as tc  # noqa: E402
+from sched.core import resolve_year  # noqa: E402
 from sched.merge import FILL_FIELDS, _header_map, parse_date  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -176,7 +177,11 @@ def main() -> int:
                 d = parse_date(vals[di] if di < len(vals) else "")
                 if d and d[0]:
                     try:
-                        real = date(target.year, d[0], d[1])
+                        # 跨年翻页：12/28~12/31 的旧行不能用目标年 2027 去套，
+                        # 否则「12.28」变成 2027-12-28（未来）→ 上一周全留下。
+                        # 按离目标周最近的年份认（12-31 翻 1-04 那一周时踩到）。
+                        y = resolve_year(d[0], d[1], target.year, ref=target)
+                        real = date(y, d[0], d[1])
                     except ValueError:
                         real = None
                 else:

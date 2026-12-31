@@ -374,6 +374,34 @@ def _y(year: Optional[int] = None) -> int:
     return int(year) if year else date.today().year
 
 
+def resolve_year(month: int, day: int, base_year: Optional[int] = None,
+                 ref: Optional[date] = None) -> int:
+    """只有月、日时该算哪一年 —— 跨年用，取离参考日（默认今天）最近的那年。
+
+    12 月底翻到 2027 年第一周，同事提前填「1月6日」，按当年（2026）算就变成
+    快一年前的日期，会被当远期/过期：星期几算错、主表收不进来、远期库一进就清。
+    2026-12-31 出 2027-01-04 那一周时踩到。
+    """
+    ref = ref or date.today()
+    y0 = _y(base_year)
+    best_y, best_gap = y0, None
+    for y in (y0 - 1, y0, y0 + 1):
+        try:
+            d = date(y, month, day)
+        except ValueError:
+            continue
+        gap = abs((d - ref).days)
+        if best_gap is None or gap < best_gap:
+            best_y, best_gap = y, gap
+    return best_y
+
+
+def day_date(day, year: Optional[int] = None) -> date:
+    """(月, 日) + 年 → date，跨年自动归到最近的那一年。"""
+    m, d = int(day[0]), int(day[1])
+    return date(resolve_year(m, d, _y(year)), m, d)
+
+
 # ---------- 自检 ----------
 def validate(items: list, note: str, year: Optional[int] = None) -> list:
     """返回问题清单；空列表表示通过。"""
@@ -406,7 +434,7 @@ def validate(items: list, note: str, year: Optional[int] = None) -> list:
     y = _y(year)
     days = sorted({it.info.day for it in items if it.info.day})
     if days:
-        span = (date(y, days[-1][0], days[-1][1]) - date(y, days[0][0], days[0][1])).days
+        span = (day_date(days[-1], y) - day_date(days[0], y)).days
         if span > 6:
             problems.append(f"事项跨越 {span + 1} 天，超出一周范围，请确认是否含下周事项")
     return problems
@@ -434,8 +462,8 @@ def week_span(items: list, year: Optional[int] = None):
     if not days:
         return None
     y = _y(year)
-    first = date(y, days[0][0], days[0][1])
-    last = date(y, days[-1][0], days[-1][1])
+    first = day_date(days[0], y)
+    last = day_date(days[-1], y)
     mon = first - timedelta(days=first.weekday())
     sun = last + timedelta(days=6 - last.weekday())
     return (mon.month, mon.day), (sun.month, sun.day)
@@ -475,7 +503,7 @@ def item_date(it, year: Optional[int] = None) -> Optional[date]:
         return None
     y = _y(year)
     try:
-        return date(y, int(day[0]), int(day[1]))
+        return day_date(day, y)
     except (ValueError, TypeError):
         return None
 
@@ -583,8 +611,8 @@ def week_dates(items: list, year: Optional[int] = None) -> list:
     if not days:
         return []
     y = _y(year)
-    start = date(y, days[0][0], days[0][1])
-    end = date(y, days[-1][0], days[-1][1])
+    start = day_date(days[0], y)
+    end = day_date(days[-1], y)
     out, cur = [], start
     while cur <= end:
         out.append((cur.month, cur.day, WEEK_CN[cur.weekday()]))

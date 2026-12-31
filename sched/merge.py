@@ -18,7 +18,7 @@ import re
 from typing import Optional
 
 from . import tcloud as tc
-from .core import Item, TimeInfo, is_confirmed, parse_time
+from .core import Item, TimeInfo, is_confirmed, parse_time, resolve_year
 
 # 填报 Sheet 的列名（按名取，不按位置）
 C_DATE, C_TIME, C_TEXT = "日期", "时间", "事项"
@@ -162,7 +162,9 @@ def norm_time(text: str) -> str:
 
 def _week_of(month: int, day: int, year: int) -> str:
     try:
-        return CN_WEEK[dt.date(year, month, day).weekday()]
+        # 跨年：12 月表里填的「1月6日」按最近的那年算（resolve_year）
+        y = resolve_year(month, day, year)
+        return CN_WEEK[dt.date(y, month, day).weekday()]
     except ValueError:
         return ""
 
